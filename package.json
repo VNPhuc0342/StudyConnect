@@ -1,0 +1,28 @@
+{
+  "name": "studyconnect",
+  "version": "1.0.0",
+  "description": "StudyConnect — ứng dụng web kết nối và thành lập nhóm học tập cho sinh viên",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/unit.test.js test/api.test.js",
+    "backup": "node scripts/backup.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "keywords": [
+    "study-group",
+    "express",
+    "sqlite",
+    "education"
+  ],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^4.22.3",
+    "multer": "^2.5.0"
+  }
+}
