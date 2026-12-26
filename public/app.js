@@ -171,7 +171,9 @@ function authLayout(inner) {
       <li>Mentor khóa trên duyệt thành viên & hướng dẫn nhóm</li><li>Gợi ý nhóm phù hợp với môn bạn quan tâm</li></ul></section>
     <section class="auth-form">${inner}</section></div>`;
 }
-function pageLogin() {
+async function pageLogin() {
+  let cfg = { demo_admin: true };
+  try { cfg = await fetch('/api/public/config').then((r) => r.json()); } catch { /* dùng mặc định */ }
   return authLayout(`<form class="card" data-form="login">
     <h2>Đăng nhập</h2>
     <div class="field"><label>Email</label><input type="email" name="email" required autocomplete="username"></div>
@@ -181,7 +183,7 @@ function pageLogin() {
     <div class="demo"><b>Tài khoản dùng thử</b> (điền sẵn):<br>
       <button type="button" class="btn sm" data-act="demo" data-email="mentee@studyconnect.local" data-pw="Mentee@123">Mentee</button>
       <button type="button" class="btn sm" data-act="demo" data-email="mentor@studyconnect.local" data-pw="Mentor@123">Mentor</button>
-      <button type="button" class="btn sm" data-act="demo" data-email="admin@studyconnect.local" data-pw="Admin@123">Admin</button></div>
+      ${cfg.demo_admin ? '<button type="button" class="btn sm" data-act="demo" data-email="admin@studyconnect.local" data-pw="Admin@123">Admin</button>' : ''}</div>
   </form>`);
 }
 async function pageRegister() {
