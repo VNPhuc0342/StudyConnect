@@ -14,7 +14,8 @@ function createApp() {
   seed();
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', false);
+  // Chạy sau máy chủ trung gian (Render, Railway...) thì tin 1 lớp proxy để lấy đúng IP người dùng
+  app.set('trust proxy', process.env.RENDER || process.env.TRUST_PROXY ? 1 : false);
 
   // Header bảo mật: chống XSS (CSP), clickjacking, MIME sniffing
   app.use((_req, res, next) => {
@@ -36,6 +37,8 @@ function createApp() {
       res.status(503).json({ status: 'error', db: 'unavailable' });
     }
   });
+  // Cấu hình công khai cho giao diện: chỉ hiện nút điền sẵn tài khoản Admin khi đang dùng mật khẩu mẫu
+  app.get('/api/public/config', (_req, res) => res.json({ demo_admin: !process.env.ADMIN_PASSWORD }));
   app.use(L.parseCookies);
   app.use('/api', L.csrfGuard, L.loadUser);
   // Mật khẩu tạm do admin cấp: bắt buộc đổi trước khi dùng chức năng khác
@@ -68,7 +71,7 @@ if (require.main === module) {
   const PORT = Number(process.env.PORT) || 3000;
   createApp().listen(PORT, () => {
     console.log(`StudyConnect đang chạy tại http://localhost:${PORT}`);
-    console.log('Tài khoản mẫu: admin@studyconnect.local / Admin@123 · mentor@studyconnect.local / Mentor@123 · mentee@studyconnect.local / Mentee@123');
+    console.log(`Tài khoản mẫu: ${process.env.ADMIN_PASSWORD ? 'admin (mật khẩu theo ADMIN_PASSWORD)' : 'admin@studyconnect.local / Admin@123'} · mentor@studyconnect.local / Mentor@123 · mentee@studyconnect.local / Mentee@123`);
   });
 }
 

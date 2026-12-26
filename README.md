@@ -38,7 +38,19 @@ Lần chạy đầu tiên, ứng dụng tạo file `data/studyconnect.db` kèm d
 
 **Tích hợp liên tục (CI):** mỗi lần đẩy code lên nhánh `main`, GitHub Actions tự cài thư viện và chạy toàn bộ kiểm thử (`.github/workflows/ci.yml`). Xem kết quả ở tab **Actions** của repo.
 
-**Lưu ý:** GitHub chỉ lưu mã nguồn. GitHub Pages không chạy được server Node.js, nên muốn đưa web lên mạng cần dịch vụ chạy Node như Render, Railway hoặc một VPS. Dịch vụ đó phải có ổ đĩa lưu trữ lâu dài cho thư mục `data/`. Khi triển khai, đặt `NODE_ENV=production` và chạy sau HTTPS.
+## Triển khai lên Render (có link công khai)
+
+GitHub chỉ lưu mã nguồn, GitHub Pages không chạy được server Node.js. Để có link công khai, tạo **Web Service** trên [Render](https://render.com) từ repo này với cấu hình:
+
+| Mục | Giá trị |
+|---|---|
+| Runtime | Node |
+| Build Command | `npm install` |
+| Start Command | `npm start` |
+| Health Check Path | `/api/health` |
+| Biến môi trường | `NODE_VERSION=22`, `NODE_ENV=production`, `ADMIN_PASSWORD=<mật khẩu admin của bạn>` |
+
+Giới hạn của gói **Free**: web ngủ sau 15 phút không có truy cập, lần mở kế tiếp mất khoảng 1 phút. Ổ đĩa không lưu lâu dài, nên mỗi lần web khởi động lại, ngủ hoặc triển khai lại, CSDL SQLite và file tải lên đều quay về dữ liệu mẫu. Muốn giữ dữ liệu cần gói trả phí có Persistent Disk, đặt `DATA_DIR` trỏ vào ổ đĩa đó.
 
 ## Kiến trúc (Monolith: Frontend – Backend – API – Database)
 
