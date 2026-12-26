@@ -30,16 +30,32 @@ r.get('/mentors', L.h((req, res) => {
   res.json(rows);
 }));
 
-// ---------- Yêu cầu kết nối mentor ----------
+// ---------- Kết nối mentor ⇄ mentee (hai chiều) ----------
+// Mentee gửi yêu cầu cho mentor (POST /mentor-requests) HOẶC mentor mời mentee trong nhóm mình hướng dẫn (POST /mentor-invites).
+// Người NHẬN mới được chấp nhận/từ chối; người GỬI mới được hủy; khi đã kết nối, một trong hai bên có thể kết thúc.
+const MAX_PENDING_MENTOR_INVITES = 10;
+
 r.get('/mentor-requests', L.h((req, res) => {
-  const col = req.user.role === 'mentor' ? 'mentor_id' : 'mentee_id';
   if (req.user.role === 'admin') throw L.forbidden();
-  res.json(db.prepare(`SELECT mr.*, s.name subject_name, g.name group_name,
-      me.full_name mentee_name, me.cohort mentee_cohort, mt.full_name mentor_name
+  const col = req.user.role === 'mentor' ? 'mentor_id' : 'mentee_id';
+  const rows = db.prepare(`SELECT mr.*, s.name subject_name, g.name group_name,
+      me.full_name mentee_name, me.cohort mentee_cohort, mt.full_name mentor_name, mt.cohort mentor_cohort
     FROM mentor_requests mr JOIN subjects s ON s.id=mr.subject_id LEFT JOIN groups g ON g.id=mr.group_id
     JOIN users me ON me.id=mr.mentee_id JOIN users mt ON mt.id=mr.mentor_id
-    WHERE mr.${col}=? ORDER BY mr.id DESC`).all(req.user.id));
+    WHERE mr.${col}=? ORDER BY mr.id DESC`).all(req.user.id);
+  rows.forEach((x) => {
+    x.direction = x.initiated_by === req.user.role ? 'sent' : 'received';
+    x.other = req.user.role === 'mentor' ? { id: x.mentee_id, full_name: x.mentee_name } : { id: x.mentor_id, full_name: x.mentor_name };
+  });
+  res.json(rows);
 }));
+
+function assertNoOpenConnection(menteeId, mentorId) {
+  const open = db.prepare("SELECT status, initiated_by FROM mentor_requests WHERE mentee_id=? AND mentor_id=? AND status IN ('pending','accepted')").get(menteeId, mentorId);
+  if (!open) return;
+  if (open.status === 'accepted') throw L.conflict('Hai bạn đã kết nối với nhau rồi.');
+  throw L.conflict(open.initiated_by === 'mentee' ? 'Đã có yêu cầu kết nối đang chờ mentor phản hồi.' : 'Mentor đã gửi lời mời kết nối — hãy vào "Kết nối của tôi" để chấp nhận.');
+}
 
 r.post('/mentor-requests', L.requireRole('mentee'), L.h((req, res) => {
   const b = req.body || {};
@@ -57,17 +73,53 @@ r.post('/mentor-requests', L.requireRole('mentee'), L.h((req, res) => {
     if (db.prepare('SELECT status FROM groups WHERE id=?').get(group_id)?.status !== 'active') throw L.bad('Nhóm chưa được duyệt nên chưa thể mời mentor.');
     if (L.membership(group_id, mentor_id)) throw L.conflict('Mentor đã ở trong nhóm này.');
   }
-  const pend = db.prepare("SELECT COUNT(*) c FROM mentor_requests WHERE mentee_id=? AND status='pending'").get(req.user.id).c;
+  const pend = db.prepare("SELECT COUNT(*) c FROM mentor_requests WHERE mentee_id=? AND status='pending' AND initiated_by='mentee'").get(req.user.id).c;
   if (pend >= MAX_PENDING_MENTOR_REQ) throw L.bad(`Bạn chỉ được có tối đa ${MAX_PENDING_MENTOR_REQ} yêu cầu đang chờ.`);
-  if (db.prepare("SELECT 1 FROM mentor_requests WHERE mentee_id=? AND mentor_id=? AND status='pending'").get(req.user.id, mentor_id))
-    throw L.conflict('Bạn đã gửi yêu cầu cho mentor này, vui lòng chờ phản hồi.');
-  db.prepare('INSERT INTO mentor_requests (mentee_id,mentor_id,subject_id,group_id,message) VALUES (?,?,?,?,?)')
+  assertNoOpenConnection(req.user.id, mentor_id);
+  db.prepare("INSERT INTO mentor_requests (mentee_id,mentor_id,subject_id,group_id,message,initiated_by) VALUES (?,?,?,?,?,'mentee')")
     .run(req.user.id, mentor_id, subject_id, group_id, message);
   L.notify(mentor_id, `${req.user.full_name} gửi yêu cầu kết nối với bạn.`, '#/connections');
   res.status(201).json({ ok: true });
 }));
 
-r.post('/mentor-requests/:id/respond', L.requireRole('mentor'), L.h((req, res) => {
+/** Mentor: danh sách mentee trong các nhóm mình hướng dẫn, kèm trạng thái kết nối */
+r.get('/mentees', L.requireRole('mentor'), L.h((req, res) => {
+  const rows = db.prepare(`SELECT u.id, u.full_name, u.cohort, gm.class_name, g.id group_id, g.name group_name, g.subject_id, g.subject_name
+    FROM group_members mine JOIN groups g ON g.id=mine.group_id AND g.status='active'
+    JOIN group_members gm ON gm.group_id=g.id AND gm.role='member'
+    JOIN users u ON u.id=gm.user_id AND u.is_locked=0 AND u.role='mentee'
+    WHERE mine.user_id=? AND mine.role IN ('leader','mentor') ORDER BY g.name, u.full_name`).all(req.user.id);
+  const st = db.prepare("SELECT id, status, initiated_by FROM mentor_requests WHERE mentee_id=? AND mentor_id=? AND status IN ('pending','accepted') ORDER BY id DESC");
+  rows.forEach((x) => {
+    const c = st.get(x.id, req.user.id);
+    x.connection = !c ? 'none' : c.status === 'accepted' ? 'connected' : c.initiated_by === 'mentor' ? 'invited' : 'requested';
+    x.request_id = c ? c.id : null;
+  });
+  res.json({ mentees: rows, subjects: db.prepare('SELECT s.id,s.name FROM user_subjects us JOIN subjects s ON s.id=us.subject_id WHERE us.user_id=?').all(req.user.id) });
+}));
+
+/** Mentor chủ động mời kết nối — chỉ với mentee đang ở trong nhóm mình hướng dẫn (chống spam người lạ) */
+r.post('/mentor-invites', L.requireRole('mentor'), L.h((req, res) => {
+  const b = req.body || {};
+  const mentee_id = L.int(b.mentee_id, 'Mentee', { min: 1 });
+  const subject_id = L.int(b.subject_id, 'Môn học', { min: 1 });
+  const message = L.str(b.message, 'Lời nhắn', { min: 10, max: 1000 });
+  const shared = db.prepare(`SELECT g.id FROM group_members a JOIN group_members m ON m.group_id=a.group_id AND m.user_id=? AND m.role='member'
+    JOIN groups g ON g.id=a.group_id AND g.status='active' WHERE a.user_id=? AND a.role IN ('leader','mentor') LIMIT 1`).get(mentee_id, req.user.id);
+  if (!shared) throw L.forbidden('Bạn chỉ mời được mentee đang ở trong nhóm bạn hướng dẫn.');
+  if (!db.prepare("SELECT 1 FROM users WHERE id=? AND role='mentee' AND is_locked=0").get(mentee_id)) throw L.notFound('Mentee không tồn tại.');
+  if (!db.prepare('SELECT 1 FROM user_subjects WHERE user_id=? AND subject_id=?').get(req.user.id, subject_id))
+    throw L.bad('Bạn chỉ mời kết nối cho môn bạn được duyệt hướng dẫn.');
+  const pend = db.prepare("SELECT COUNT(*) c FROM mentor_requests WHERE mentor_id=? AND status='pending' AND initiated_by='mentor'").get(req.user.id).c;
+  if (pend >= MAX_PENDING_MENTOR_INVITES) throw L.bad(`Bạn chỉ được có tối đa ${MAX_PENDING_MENTOR_INVITES} lời mời đang chờ.`);
+  assertNoOpenConnection(mentee_id, req.user.id);
+  db.prepare("INSERT INTO mentor_requests (mentee_id,mentor_id,subject_id,group_id,message,initiated_by) VALUES (?,?,?,?,?,'mentor')")
+    .run(mentee_id, req.user.id, subject_id, shared.id, message);
+  L.notify(mentee_id, `Mentor ${req.user.full_name} mời bạn kết nối.`, '#/connections');
+  res.status(201).json({ ok: true });
+}));
+
+r.post('/mentor-requests/:id/respond', L.h((req, res) => {
   const id = L.int(req.params.id, 'Yêu cầu', { min: 1 });
   const action = L.oneOf(req.body?.action, 'Hành động', ['accept', 'decline']);
   const reply = L.str(req.body?.reply, 'Phản hồi', { max: 1000, optional: true });
@@ -75,29 +127,42 @@ r.post('/mentor-requests/:id/respond', L.requireRole('mentor'), L.h((req, res) =
   tx(() => {
     const mr = db.prepare("SELECT * FROM mentor_requests WHERE id=? AND status='pending'").get(id);
     if (!mr) throw L.notFound('Yêu cầu không tồn tại hoặc đã được xử lý.');
-    if (mr.mentor_id !== req.user.id) throw L.forbidden(); // chặn mentor khác trả lời hộ
-    if (action === 'accept' && mr.group_id && !L.membership(mr.group_id, req.user.id)) {
+    const recipient = mr.initiated_by === 'mentee' ? mr.mentor_id : mr.mentee_id;
+    if (recipient !== req.user.id) throw L.forbidden(); // chỉ người nhận được trả lời (chặn trả lời hộ)
+    // Mentee mời mentor vào nhóm: mentor chấp nhận thì vào nhóm
+    if (action === 'accept' && mr.initiated_by === 'mentee' && mr.group_id && !L.membership(mr.group_id, mr.mentor_id)) {
       const g = db.prepare("SELECT * FROM groups WHERE id=? AND status='active'").get(mr.group_id);
-      const stillMember = L.membership(mr.group_id, mr.mentee_id);
-      if (g && stillMember) {
-        const c = L.groupCounts(g.id);
-        if ((c.mentors || 0) >= 3) throw L.conflict('Nhóm đã đủ 3 mentor.');
+      if (g && L.membership(mr.group_id, mr.mentee_id)) {
+        if ((L.groupCounts(g.id).mentors || 0) >= 3) throw L.conflict('Nhóm đã đủ 3 mentor.');
         const hasLeader = db.prepare("SELECT 1 FROM group_members WHERE group_id=? AND role='leader'").get(g.id);
-        db.prepare('INSERT INTO group_members (group_id,user_id,role) VALUES (?,?,?)').run(g.id, req.user.id, hasLeader ? 'mentor' : 'leader');
-        if (!hasLeader) db.prepare('UPDATE groups SET leader_id=? WHERE id=?').run(req.user.id, g.id);
+        db.prepare('INSERT INTO group_members (group_id,user_id,role) VALUES (?,?,?)').run(g.id, mr.mentor_id, hasLeader ? 'mentor' : 'leader');
+        if (!hasLeader) db.prepare('UPDATE groups SET leader_id=? WHERE id=?').run(mr.mentor_id, g.id);
         joinedGroup = true;
       }
     }
     db.prepare('UPDATE mentor_requests SET status=?, reply=? WHERE id=?').run(action === 'accept' ? 'accepted' : 'declined', reply, id);
-    L.notify(mr.mentee_id, `${req.user.full_name} đã ${action === 'accept' ? 'chấp nhận' : 'từ chối'} yêu cầu kết nối.`, '#/connections');
+    const initiator = mr.initiated_by === 'mentee' ? mr.mentee_id : mr.mentor_id;
+    L.notify(initiator, `${req.user.full_name} đã ${action === 'accept' ? 'chấp nhận' : 'từ chối'} lời mời kết nối.${action === 'accept' ? ' Hai bạn có thể nhắn tin riêng.' : ''}`, '#/connections');
   });
   res.json({ ok: true, joined_group: joinedGroup });
 }));
 
-r.post('/mentor-requests/:id/cancel', L.requireRole('mentee'), L.h((req, res) => {
+r.post('/mentor-requests/:id/cancel', L.h((req, res) => {
   const id = L.int(req.params.id, 'Yêu cầu', { min: 1 });
-  const info = db.prepare("UPDATE mentor_requests SET status='cancelled' WHERE id=? AND mentee_id=? AND status='pending'").run(id, req.user.id);
-  if (!info.changes) throw L.notFound('Không có yêu cầu đang chờ để hủy.');
+  const mr = db.prepare("SELECT * FROM mentor_requests WHERE id=? AND status='pending'").get(id);
+  const initiator = mr && (mr.initiated_by === 'mentee' ? mr.mentee_id : mr.mentor_id);
+  if (!mr || initiator !== req.user.id) throw L.notFound('Không có lời mời đang chờ để hủy.');
+  db.prepare("UPDATE mentor_requests SET status='cancelled' WHERE id=?").run(id);
+  res.json({ ok: true });
+}));
+
+/** Kết thúc kết nối (một trong hai bên) — sau đó không nhắn tin riêng được nữa (trừ khi vẫn chung nhóm) */
+r.post('/mentor-requests/:id/end', L.h((req, res) => {
+  const id = L.int(req.params.id, 'Kết nối', { min: 1 });
+  const mr = db.prepare("SELECT * FROM mentor_requests WHERE id=? AND status='accepted'").get(id);
+  if (!mr || (mr.mentee_id !== req.user.id && mr.mentor_id !== req.user.id)) throw L.notFound('Kết nối không tồn tại.');
+  db.prepare("UPDATE mentor_requests SET status='ended', ended_by=? WHERE id=?").run(req.user.id, id);
+  L.notify(mr.mentee_id === req.user.id ? mr.mentor_id : mr.mentee_id, `${req.user.full_name} đã kết thúc kết nối với bạn.`, '#/connections');
   res.json({ ok: true });
 }));
 
@@ -208,6 +273,12 @@ function resolveTarget(type, id, user) {
       const g = getGuide(id, user);
       return { owner: g.mentor_id, snapshot: `[Hướng dẫn] ${g.title}\n${g.content.slice(0, 500)}` };
     }
+    case 'dm': {
+      const m = db.prepare('SELECT d.*, u.full_name FROM direct_messages d JOIN users u ON u.id=d.sender_id WHERE d.id=? AND d.is_deleted=0').get(id);
+      // Chỉ người nhận tin nhắn mới báo cáo được (người ngoài không dò được tin nhắn riêng)
+      if (!m || m.recipient_id !== user.id) throw L.notFound();
+      return { owner: m.sender_id, snapshot: `[Tin nhắn riêng của ${m.full_name}] ${m.content}` };
+    }
     case 'user': {
       const u = db.prepare('SELECT id,full_name,role FROM users WHERE id=?').get(id);
       if (!u) throw L.notFound();
@@ -218,7 +289,7 @@ function resolveTarget(type, id, user) {
 }
 r.post('/reports', L.h((req, res) => {
   if (req.user.role === 'admin') throw L.forbidden('Quản trị viên xử lý báo cáo, không gửi báo cáo.');
-  const type = L.oneOf(req.body?.target_type, 'Loại', ['group', 'message', 'document', 'user', 'guide']);
+  const type = L.oneOf(req.body?.target_type, 'Loại', ['group', 'message', 'document', 'user', 'guide', 'dm']);
   const id = L.int(req.body?.target_id, 'Đối tượng', { min: 1 });
   const reason = L.str(req.body?.reason, 'Lý do', { min: 10, max: 1000 });
   L.rateLimit(`report:${req.user.id}`, 10, 3600000);

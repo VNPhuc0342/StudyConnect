@@ -23,7 +23,7 @@ npm start
 | Lệnh | Tác dụng |
 |---|---|
 | `npm start` | Chạy server (đổi cổng bằng biến `PORT`, ví dụ `PORT=8080 npm start`) |
-| `npm test` | Chạy 51 kiểm thử tự động (unit test và kiểm thử tích hợp) |
+| `npm test` | Chạy 55 kiểm thử tự động (unit test và kiểm thử tích hợp) |
 | `npm run backup` | Sao lưu CSDL vào `data/backups/` (giữ 10 bản gần nhất) |
 
 Lần chạy đầu tiên, ứng dụng tạo file `data/studyconnect.db` kèm dữ liệu mẫu. Muốn làm lại từ đầu thì xóa thư mục `data/`. Thư mục `data/` và `node_modules/` không được đưa lên GitHub (xem `.gitignore`).
@@ -57,7 +57,10 @@ Giới hạn của gói **Free**: web ngủ sau 15 phút không có truy cập, 
 ```
 server.js               Khởi động Express, header bảo mật, xử lý lỗi tập trung
 src/db.js               Lược đồ CSDL SQLite + dữ liệu mẫu + transaction
-src/moderation.js       Bộ lọc ngôn từ tục tĩu cho thảo luận nhóm
+src/moderation.js       Bộ lọc ngôn từ tục tĩu (nhận diện biến thể né lọc)
+src/contentGuard.js     Áp bộ lọc cho MỌI dữ liệu gửi lên + đếm vi phạm khi nhắn tin
+src/connections.js      Quy tắc ai được nhắn tin riêng cho ai (kết nối, cùng nhóm, chặn)
+src/routes/messages.js  Tin nhắn riêng 1-1
 src/recommender.js      Gợi ý nhóm & chủ đề ôn tập (thay được bằng AI, có phương án dự phòng khi lỗi)
 src/notifier.js         Thành phần gửi thông báo (tách riêng để dễ sửa và dùng lại)
 src/rules.js            Quy tắc nghiệp vụ thuần, ví dụ kiểm tra sức chứa 2–12 (có unit test)
@@ -105,13 +108,20 @@ test/api.test.js        Kiểm thử tích hợp qua API
 
 **Phục hồi từ bản sao lưu:** dừng server, chép file `data/backups/studyconnect-<thời-gian>.db` đè lên `data/studyconnect.db`, rồi chạy lại `npm start`.
 
-## Lọc ngôn từ trong thảo luận
+## Lọc ngôn từ trên toàn bộ web
 
-- Tin nhắn có ngôn từ tục tĩu hoặc xúc phạm **bị chặn ngay ở server và không được lưu** vào nhóm. Người gửi thấy thông báo kèm từ vi phạm đã được che (ví dụ `v*l`), và nội dung vẫn còn trong ô nhập để sửa.
+- **Mọi ô nhập** đều được kiểm tra ở server trước khi lưu: thảo luận nhóm, tin nhắn riêng, đăng ký (họ tên), hồ sơ, đề nghị lập nhóm, sửa nhóm, lời nhắn xin vào nhóm, kết nối mentor, hướng dẫn ôn tập, chủ đề, lịch học, tên tài liệu tải lên, báo cáo, ghi chú của admin. Bộ lọc chạy dạng middleware chung (`src/contentGuard.js`), nên ô nhập thêm sau này cũng tự được bảo vệ.
+- Nội dung có ngôn từ tục tĩu hoặc xúc phạm **bị chặn và không được lưu**. Người gửi thấy thông báo kèm từ vi phạm đã được che (ví dụ `v*l`), và nội dung vẫn còn trong ô nhập để sửa.
 - Bộ lọc nhận diện: chữ có dấu và không dấu, teencode viết tắt (dm, vcl, dcm…), chèn ký tự (`đ.m`, `d-m-m`), cách chữ (`đ m`), lặp chữ (`đmmmm`, `fuuuck`), thay số (`đ1t`, `sh1t`), viết dính (`địtmẹ`) và tiếng Anh (fuck, shit…).
 - Bộ lọc tránh bắt nhầm các từ thường như "buổi học", "đeo kính", "các bạn", "lon nước", "đĩa", "đụng lịch", "môn VL", "mẹ mấy giờ về", "quả óc chó".
-- **Vi phạm 3 lần trong 24 giờ thì bị tạm khóa thảo luận 30 phút**, và các mentor của nhóm được thông báo.
-- Trang **Kiểm duyệt ngôn từ** của admin có: ô kiểm tra thử một câu, danh sách từ cấm bổ sung riêng của trường (khớp cả có dấu và không dấu), nhật ký tin nhắn bị chặn kèm nút khóa tài khoản. Danh sách từ mặc định nằm trong `src/moderation.js`.
+- **Vi phạm 3 lần trong 24 giờ (ở bất kỳ đâu) thì bị tạm khóa nhắn tin 30 phút**, cả thảo luận nhóm lẫn tin nhắn riêng. Các mentor của nhóm được thông báo.
+- Trang **Kiểm duyệt ngôn từ** của admin có: ô kiểm tra thử một câu, danh sách từ cấm bổ sung riêng của trường (khớp cả có dấu và không dấu), nhật ký nội dung bị chặn (ghi rõ nơi phát hiện) kèm nút khóa tài khoản. Danh sách từ mặc định nằm trong `src/moderation.js`.
+
+## Kết nối mentor và tin nhắn riêng
+
+- **Kết nối hai chiều.** Mentee gửi yêu cầu cho mentor, **hoặc mentor chủ động mời** mentee đang ở trong nhóm mình hướng dẫn (trang *Mentee của tôi*). Mentor không mời được người lạ ngoài nhóm, để chống spam. Chỉ người nhận được chấp nhận hay từ chối, người gửi được hủy, và khi đã kết nối thì bên nào cũng có thể kết thúc kết nối.
+- **Tin nhắn riêng 1-1** (trang *Tin nhắn*, có số tin chưa đọc). Chỉ nhắn được với người **đã kết nối mentor–mentee** hoặc **đang cùng nhóm học**. Chỉ hai người trong cuộc đọc được, admin không có API đọc tin nhắn riêng. Có đánh dấu *Đã xem*, thu hồi tin của mình, **chặn người dùng**, và **báo cáo** tin nhắn (chỉ người nhận báo cáo được).
+- Danh sách thành viên nhóm có nút **Nhắn tin** cạnh từng người.
 
 ## Chức năng theo vai trò
 
@@ -161,6 +171,10 @@ Mentee trong nhóm chỉ thảo luận, chia sẻ tài liệu, xem lịch, rời
 | 31 | Mentee (người đề nghị) giữ quyền trưởng nhóm, tự sửa thông tin nhóm | Quyền trưởng nhóm thuộc về mentor phụ trách. API sửa nhóm từ chối mọi tài khoản mentee. Quyền trưởng nhóm chỉ chuyển được giữa các mentor |
 | 32 | Nhóm mất trưởng nhóm khi mentor bị gỡ hoặc bị thu hồi quyền | Quyền tự chuyển cho mentor phụ lâu nhất. Nếu không còn mentor, nhóm ở trạng thái "chưa có trưởng nhóm", và mentor được admin phân công tiếp theo sẽ làm trưởng nhóm |
 | 33 | Tin nhắn tục tĩu, xúc phạm trong thảo luận | Bộ lọc ở server chặn trước khi lưu, nhận diện cả biến thể né lọc. Vi phạm 3 lần/24 giờ bị tạm khóa chat 30 phút. Admin có nhật ký và quản lý được từ cấm bổ sung |
+| 34 | Ngôn từ tục tĩu ở các ô ngoài thảo luận (tên nhóm, kết nối mentor, hồ sơ…) | Middleware lọc mọi dữ liệu gửi lên, kể cả tên tài liệu. Nhật ký ghi nguồn vi phạm, kể cả khách chưa đăng nhập |
+| 35 | Kết nối một chiều (mentor không chủ động hỗ trợ được) | Mentor mời mentee trong nhóm mình hướng dẫn. Chặn mời người lạ, giới hạn 10 lời mời đang chờ, không trùng lời mời hai chiều |
+| 36 | Tin nhắn riêng bị lạm dụng (người lạ nhắn, quấy rối, đọc trộm) | Chỉ nhắn khi đã kết nối hoặc cùng nhóm. Có chặn người dùng, báo cáo, lọc từ tục, giới hạn tần suất. Người ngoài cuộc và admin đều không đọc được |
+| 37 | Thông báo bị spam khi nhắn liên tục | Chỉ gửi 1 thông báo cho đến khi người nhận đọc tin |
 | 30 | Spam đề nghị lập nhóm | Tối đa 3 nhóm chờ duyệt cùng lúc cho mỗi người, và không được trùng môn với nhóm mình đang có |
 
 ## Hướng mở rộng

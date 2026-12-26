@@ -485,7 +485,7 @@ test('Thảo luận: vi phạm 3 lần trong 24h bị tạm khóa chat; mentor �
   assert.match(r3.data.error, /tạm khóa/);
   assert.equal((await creator.post(`/groups/${id}/messages`, { content: 'Xin lỗi mọi người' })).status, 429);
   const notes = (await (await mentor()).get('/notifications')).data;
-  assert.ok(notes.some((n) => /tạm khóa thảo luận/.test(n.content)));
+  assert.ok(notes.some((n) => /tạm khóa nhắn tin/.test(n.content)));
   const logs = (await (await admin()).get('/admin/moderation')).data.logs;
   assert.ok(logs.filter((l) => l.user_id === creator.user.id).length >= 3);
 });
@@ -544,4 +544,88 @@ test('Kiểm tra sức khỏe hệ thống', async () => {
   const r = await fetch(base + '/health');
   assert.equal(r.status, 200);
   assert.equal((await r.json()).db, 'ok');
+});
+
+// ---------------- Chặn từ tục trên toàn bộ web ----------------
+test('Chặn từ tục ở mọi ô nhập: đăng ký, hồ sơ, đề nghị nhóm, xin vào nhóm, kết nối, hướng dẫn, báo cáo, lịch học', async () => {
+  const c = new Client();
+  const reg = await c.post('/auth/register', { email: 'tuc@test.vn', password: 'Abcd1234', full_name: 'Thằng ngu', student_code: 'TUC01', cohort: Y });
+  assert.equal(reg.status, 400); assert.match(reg.data.error, /Họ tên/);
+
+  const u = await newMentee();
+  assert.equal((await u.put('/me', { full_name: 'SV Test', bio: 'đéo thích học' })).status, 400);
+  const bad = await u.post('/groups', groupBody({ description: 'Nhóm ôn thi vcl, vào nhanh lên các bạn ơi' }));
+  assert.equal(bad.status, 400); assert.match(bad.data.error, /Mô tả/);
+  assert.equal((await u.post('/groups', groupBody({ name: 'Nhóm đ.m' }))).status, 400);
+
+  const id = await activeGroup(await newMentee());
+  assert.equal((await u.post(`/groups/${id}/join`, { class_name: '26CTT1', message: 'cho vào đi dcm' })).status, 400);
+  assert.equal((await u.post('/mentor-requests', { mentor_id: 2, subject_id: 1, message: 'anh ơi giúp em với, đụ má khó quá' })).status, 400);
+  assert.equal((await u.post('/reports', { target_type: 'group', target_id: id, reason: 'nhóm này như lồn' })).status, 400);
+  const m = await mentor();
+  assert.equal((await m.post('/guides', { title: 'Mẹo ôn thi', content: 'Học thuộc đi, đéo cần hiểu đâu các em nhé', subject_id: 1 })).status, 400);
+  const s = new Date(Date.now() + 86400000 * 60), e = new Date(s.getTime() + 3600000);
+  assert.equal((await m.post(`/groups/${id}/sessions`, { title: 'Ôn vcl', start_at: s, end_at: e })).status, 400);
+  const fd = new FormData(); fd.append('title', 'đề thi'); fd.append('file', new Blob(['x']), 'de-dit-me.txt');
+  assert.equal((await m.req('POST', `/groups/${id}/documents`, null, { form: fd })).status, 400);
+  // Nội dung sạch vẫn qua; mật khẩu không bị quét
+  assert.equal((await u.put('/me', { full_name: 'SV Test', bio: 'Thích học cấu trúc dữ liệu' })).status, 200);
+  const logs = (await (await admin()).get('/admin/moderation')).data.logs;
+  assert.ok(logs.some((l) => l.source === 'Đề nghị lập nhóm'));
+  assert.ok(logs.some((l) => l.source === 'Đăng ký tài khoản' && l.user_id === null));
+});
+
+// ---------------- Kết nối hai chiều ----------------
+test('Mentor mời mentee trong nhóm mình hướng dẫn; mentee chấp nhận; không mời được người ngoài nhóm', async () => {
+  const creator = await newMentee();
+  const id = await activeGroup(creator);
+  const stranger = await newMentee();
+  const m = await mentor();
+  assert.equal((await m.post('/mentor-invites', { mentee_id: stranger.user.id, subject_id: 1, message: 'Chào em, anh có thể hỗ trợ em.' })).status, 403);
+  const list = (await m.get('/mentees')).data.mentees;
+  assert.ok(list.some((x) => x.id === creator.user.id && x.group_id === id && x.connection === 'none'));
+  assert.equal((await m.post('/mentor-invites', { mentee_id: creator.user.id, subject_id: 1, message: 'Chào em, anh có thể hỗ trợ em.' })).status, 201);
+  assert.equal((await m.post('/mentor-invites', { mentee_id: creator.user.id, subject_id: 1, message: 'Chào em, anh có thể hỗ trợ em.' })).status, 409);
+  // mentee không gửi trùng chiều ngược lại khi đang có lời mời
+  assert.equal((await creator.post('/mentor-requests', { mentor_id: m.user.id, subject_id: 1, message: 'Em muốn kết nối với anh ạ' })).status, 409);
+  const inv = (await creator.get('/mentor-requests')).data.find((x) => x.mentor_id === m.user.id && x.status === 'pending');
+  assert.equal(inv.direction, 'received');
+  assert.equal((await m.post(`/mentor-requests/${inv.id}/respond`, { action: 'accept' })).status, 403); // người gửi không tự chấp nhận
+  assert.equal((await creator.post(`/mentor-requests/${inv.id}/respond`, { action: 'accept', reply: 'Dạ em cảm ơn anh' })).status, 200);
+  assert.equal((await m.get('/mentees')).data.mentees.find((x) => x.id === creator.user.id).connection, 'connected');
+  assert.equal((await creator.post(`/mentor-requests/${inv.id}/end`)).status, 200);
+});
+
+// ---------------- Tin nhắn riêng ----------------
+test('Tin nhắn riêng: chỉ nhắn được khi đã kết nối hoặc cùng nhóm; người ngoài không đọc được', async () => {
+  const a = await newMentee(); const b = await newMentee(); const stranger = await newMentee();
+  const id = await activeGroup(a);
+  await joinApproved(b, id);
+  assert.equal((await a.post(`/dm/${b.user.id}`, { content: 'Chào bạn, tối nay ôn bài không?' })).status, 201);
+  assert.equal((await stranger.post(`/dm/${a.user.id}`, { content: 'Xin chào' })).status, 403);
+  assert.equal((await stranger.get(`/dm/${a.user.id}`)).status, 403);
+  assert.equal((await (await admin()).post(`/dm/${a.user.id}`, { content: 'Xin chào' })).status, 403);
+  const meB = (await b.get('/auth/me')).data.user;
+  assert.equal(meB.dm_unread, 1);
+  const conv = (await b.get(`/dm/${a.user.id}`)).data;
+  assert.equal(conv.messages.at(-1).content, 'Chào bạn, tối nay ôn bài không?');
+  assert.equal((await b.get('/auth/me')).data.user.dm_unread, 0); // đã đọc
+  assert.ok((await b.get('/dm')).data.some((x) => x.id === a.user.id && x.same_group));
+});
+
+test('Tin nhắn riêng: chặn từ tục, chặn người dùng, báo cáo tin nhắn', async () => {
+  const a = await newMentee(); const b = await newMentee();
+  const id = await activeGroup(a);
+  await joinApproved(b, id);
+  const bad = await a.post(`/dm/${b.user.id}`, { content: 'mày ngu vcl' });
+  assert.equal(bad.status, 400); assert.match(bad.data.error, /còn 2 lần/);
+  const { data: msg } = await a.post(`/dm/${b.user.id}`, { content: 'Mai nộp bài chưa?' });
+  // chỉ người nhận báo cáo được
+  assert.equal((await a.post('/reports', { target_type: 'dm', target_id: msg.id, reason: 'Thử báo cáo tin của chính mình' })).status, 404);
+  assert.equal((await b.post('/reports', { target_type: 'dm', target_id: msg.id, reason: 'Làm phiền mình liên tục' })).status, 201);
+  // b chặn a => a không nhắn được nữa
+  assert.equal((await b.post(`/dm/${a.user.id}/block`)).status, 200);
+  assert.equal((await a.post(`/dm/${b.user.id}`, { content: 'Alo' })).status, 403);
+  assert.equal((await b.del(`/dm/${a.user.id}/block`)).status, 200);
+  assert.equal((await a.post(`/dm/${b.user.id}`, { content: 'Alo' })).status, 201);
 });

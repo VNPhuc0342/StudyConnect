@@ -96,8 +96,9 @@ function muteUntil(userId) {
   const until = last + MUTE_MIN * 60000;
   return until > Date.now() ? new Date(until) : null;
 }
-function logViolation(userId, groupId, content, words) {
-  db.prepare('INSERT INTO moderation_logs (user_id,group_id,content,matched) VALUES (?,?,?,?)').run(userId, groupId, content.slice(0, 2000), words.join(', '));
+function logViolation(userId, groupId, content, words, source = 'Thảo luận nhóm') {
+  db.prepare('INSERT INTO moderation_logs (user_id,group_id,content,matched,source) VALUES (?,?,?,?,?)').run(userId, groupId, String(content).slice(0, 2000), words.join(', '), source);
+  if (!userId) return 0;
   return db.prepare("SELECT COUNT(*) c FROM moderation_logs WHERE user_id=? AND created_at >= datetime('now','-1 day')").get(userId).c;
 }
 

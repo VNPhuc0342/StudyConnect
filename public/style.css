@@ -150,3 +150,13 @@ td.row > * { margin: 0 .35rem .25rem 0; vertical-align: middle; }
   .top .who b { font-size: .9rem; }
 }
 select[data-act-change] { min-width: 115px; }
+
+/* ---------- Tin nhắn riêng ---------- */
+.dm-wrap { display: grid; grid-template-columns: 300px 1fr; gap: 1rem; align-items: start; }
+.dm-wrap .card + .card { margin-top: 0; }
+.dm-list { padding: .4rem; max-height: 560px; overflow-y: auto; }
+.dm-contact { display: block; padding: .6rem .7rem; border-radius: 9px; color: var(--ink); }
+.dm-contact:hover { background: #f4f7ff; text-decoration: none; }
+.dm-contact.active { background: var(--primary-soft); }
+.dm-last { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .15rem; }
+@media (max-width: 860px) { .dm-wrap { grid-template-columns: 1fr; } .dm-list { max-height: 240px; } }

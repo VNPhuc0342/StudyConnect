@@ -293,6 +293,7 @@ r.post('/reports/:id', L.h((req, res) => {
             break;
           }
           case 'guide': db.prepare('UPDATE guides SET is_hidden=1 WHERE id=?').run(rp.target_id); break;
+          case 'dm': db.prepare('UPDATE direct_messages SET is_deleted=1 WHERE id=?').run(rp.target_id); break;
           case 'group': db.prepare("UPDATE groups SET status='hidden' WHERE id=?").run(rp.target_id); break;
           case 'user': throw L.bad('Với báo cáo người dùng, hãy chọn "Khóa tài khoản".');
         }
@@ -321,9 +322,9 @@ r.post('/reports/:id', L.h((req, res) => {
 r.get('/moderation', (_req, res) => {
   res.json({
     custom_words: db.prepare('SELECT b.id,b.word,b.created_at,u.full_name created_by_name FROM banned_words b LEFT JOIN users u ON u.id=b.created_by ORDER BY b.word').all(),
-    logs: db.prepare(`SELECT m.id,m.content,m.matched,m.created_at,m.user_id,u.full_name,u.email,u.is_locked,g.name group_name,
+    logs: db.prepare(`SELECT m.id,m.content,m.matched,m.source,m.created_at,m.user_id,u.full_name,u.email,u.is_locked,g.name group_name,
         (SELECT COUNT(*) FROM moderation_logs x WHERE x.user_id=m.user_id) total
-      FROM moderation_logs m JOIN users u ON u.id=m.user_id LEFT JOIN groups g ON g.id=m.group_id ORDER BY m.id DESC LIMIT 200`).all(),
+      FROM moderation_logs m LEFT JOIN users u ON u.id=m.user_id LEFT JOIN groups g ON g.id=m.group_id ORDER BY m.id DESC LIMIT 200`).all(),
   });
 });
 r.post('/banned-words', L.h((req, res) => {

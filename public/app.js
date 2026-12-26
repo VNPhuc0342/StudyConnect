@@ -85,8 +85,8 @@ const subjectChecks = (selected = [], list = SUBJECTS) => `<div class="checks">$
 const ICON = '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3zm-7 9.2v4L12 20l7-3.8v-4L12 16l-7-3.8z"/></svg>';
 function navFor(role) {
   const common = [['#/groups', 'Tìm nhóm học tập'], ['#/my-groups', 'Nhóm của tôi'], ['#/schedule', 'Lịch học của tôi']];
-  if (role === 'mentee') return [...common, ['sep', 'Khóa trên'], ['#/mentors', 'Tìm mentor'], ['#/connections', 'Kết nối của tôi'], ['#/guides', 'Hướng dẫn ôn tập'], ['sep', 'Tài khoản'], ['#/notifications', 'Thông báo'], ['#/profile', 'Hồ sơ']];
-  if (role === 'mentor') return [...common, ['sep', 'Mentor'], ['#/approvals', 'Duyệt thành viên'], ['#/connections', 'Yêu cầu kết nối'], ['#/guides', 'Hướng dẫn ôn tập'], ['#/mentors', 'Các mentor khác'], ['sep', 'Tài khoản'], ['#/notifications', 'Thông báo'], ['#/profile', 'Hồ sơ']];
+  if (role === 'mentee') return [...common, ['#/messages', 'Tin nhắn'], ['sep', 'Khóa trên'], ['#/mentors', 'Tìm mentor'], ['#/connections', 'Kết nối của tôi'], ['#/guides', 'Hướng dẫn ôn tập'], ['sep', 'Tài khoản'], ['#/notifications', 'Thông báo'], ['#/profile', 'Hồ sơ']];
+  if (role === 'mentor') return [...common, ['#/messages', 'Tin nhắn'], ['sep', 'Mentor'], ['#/approvals', 'Duyệt thành viên'], ['#/mentees', 'Mentee của tôi'], ['#/connections', 'Kết nối'], ['#/guides', 'Hướng dẫn ôn tập'], ['#/mentors', 'Các mentor khác'], ['sep', 'Tài khoản'], ['#/notifications', 'Thông báo'], ['#/profile', 'Hồ sơ']];
   return [['#/admin', 'Tổng quan'], ['#/admin/groups', 'Duyệt & quản lý nhóm'], ['#/admin/users', 'Người dùng & mentor'], ['#/admin/reports', 'Báo cáo vi phạm'], ['#/admin/moderation', 'Kiểm duyệt ngôn từ'], ['#/admin/subjects', 'Môn học'], ['#/admin/logs', 'Nhật ký quản trị'], ['sep', 'Nội dung'], ['#/guides', 'Hướng dẫn ôn tập'], ['sep', 'Tài khoản'], ['#/notifications', 'Thông báo'], ['#/profile', 'Hồ sơ']];
 }
 function shell(html) {
@@ -94,7 +94,8 @@ function shell(html) {
   const nav = navFor(ME.role).map(([h, t]) => {
     if (h === 'sep') return `<div class="sep">${t}</div>`;
     const active = cur === h || (h !== '#/admin' && cur.startsWith(h + '/'));
-    const count = h === '#/notifications' && ME.unread ? `<span class="pill-count">${ME.unread}</span>` : '';
+    const n = h === '#/notifications' ? ME.unread : h === '#/messages' ? ME.dm_unread : 0;
+    const count = n ? `<span class="pill-count">${n}</span>` : '';
     return `<a href="${h}" class="${active ? 'active' : ''}">${t}${count}</a>`;
   }).join('');
   return `<div class="shell">
@@ -120,6 +121,8 @@ const routes = [
   [/^#\/mentors$/, () => pageMentors(), { roles: ['mentee', 'mentor'] }],
   [/^#\/approvals$/, () => pageApprovals(), { roles: ['mentor'] }],
   [/^#\/connections$/, () => pageConnections(), { roles: ['mentee', 'mentor'] }],
+  [/^#\/messages(?:\/(\d+))?$/, (m) => pageMessages(m[1] ? +m[1] : null), { roles: ['mentee', 'mentor'] }],
+  [/^#\/mentees$/, () => pageMentees(), { roles: ['mentor'] }],
   [/^#\/guides$/, () => pageGuides(), {}],
   [/^#\/guides\/(\d+)$/, (m) => pageGuide(+m[1]), {}],
   [/^#\/notifications$/, () => pageNotifications(), {}],
@@ -329,7 +332,7 @@ async function pageGroup(id, tab) {
   let body = '', after;
   if (tab === 'chat') {
     body = `<div class="card"><div class="chat" id="chat"></div>
-      <p class="small muted" style="margin:.5rem 0 0">Tin nhắn có ngôn từ tục tĩu, xúc phạm sẽ bị chặn. Vi phạm 3 lần trong 24 giờ sẽ bị tạm khóa thảo luận 30 phút.</p>
+      <p class="small muted" style="margin:.5rem 0 0">Tin nhắn có ngôn từ tục tĩu, xúc phạm sẽ bị chặn. Vi phạm 3 lần trong 24 giờ sẽ bị tạm khóa nhắn tin 30 phút.</p>
       <form class="chat-form" data-form="message" data-id="${id}"><textarea name="content" placeholder="Nhập tin nhắn… (Enter để gửi, Shift+Enter xuống dòng)" maxlength="2000" required></textarea><button class="btn primary">Gửi</button></form></div>`;
     after = () => { loadChat(id, true); pollTimer = setInterval(() => loadChat(id), 4000); };
   } else if (tab === 'docs') {
@@ -385,7 +388,7 @@ function membersTable(g, isLeader, isMentor) {
     ${(g.members || []).map((m) => `<tr><td>${esc(m.full_name)}${m.id === ME.id ? ' <span class="muted small">(bạn)</span>' : ''}</td><td>${gRoleBadge(m.role)}</td><td>${esc(m.class_name || '—')}</td><td>${m.cohort}</td><td class="small">${fmt(m.joined_at)}</td>
       <td class="row">${isLeader && m.role === 'mentor' ? `<button class="btn sm" data-act="transfer" data-gid="${g.id}" data-id="${m.id}">Chuyển quyền trưởng nhóm</button>` : ''}
         ${canKick && m.role === 'member' ? `<button class="btn sm danger" data-act="kick" data-gid="${g.id}" data-id="${m.id}">Mời rời nhóm</button>` : ''}
-        ${m.id !== ME.id && ME.role !== 'admin' ? `<button class="btn sm ghost" data-act="report" data-type="user" data-id="${m.id}">⚑</button>` : ''}</td></tr>`).join('')}</table></div>`;
+        ${m.id !== ME.id && ME.role !== 'admin' ? `<a class="btn sm" href="#/messages/${m.id}">💬 Nhắn tin</a><button class="btn sm ghost" data-act="report" data-type="user" data-id="${m.id}">⚑</button>` : ''}</td></tr>`).join('')}</table></div>`;
 }
 function requestRows(reqs, canDecide, showGroup = false) {
   return `<table><tr><th>Người xin</th>${showGroup ? '<th>Nhóm</th>' : ''}<th>Lớp đang học</th><th>Lời nhắn</th><th>Ngày</th><th></th></tr>${reqs.map((r) => `<tr>
@@ -447,18 +450,88 @@ async function pageMentors() {
 async function pageConnections() {
   const list = await api('GET', '/mentor-requests');
   const isMentor = ME.role === 'mentor';
-  return `<div class="page-head"><div><h1>${isMentor ? 'Yêu cầu kết nối từ mentee' : 'Kết nối của tôi'}</h1>
-    <p class="muted">${isMentor ? 'Chấp nhận yêu cầu có kèm nhóm sẽ đưa bạn vào nhóm đó với vai trò mentor.' : 'Tối đa 5 yêu cầu đang chờ cùng lúc.'}</p></div>
-    ${!isMentor ? '<a class="btn primary" href="#/mentors">Tìm mentor</a>' : ''}</div>
-    ${list.length ? list.map((r) => `<div class="card">
-      <div class="row between"><div><b>${isMentor ? esc(r.mentee_name) + ` <span class="small muted">(khóa ${r.mentee_cohort})</span>` : 'Gửi đến ' + esc(r.mentor_name)}</b>
-        <div class="small muted">Môn: ${esc(r.subject_name)}${r.group_name ? ' · Nhóm: ' + esc(r.group_name) : ''} · ${fmt(r.created_at)}</div></div>${statusBadge(r.status)}</div>
-      <p class="pre" style="margin-top:.5rem">${esc(r.message)}</p>
-      ${r.reply ? `<div class="notice" style="border-color:var(--mentor);background:var(--mentor-soft)"><b>Phản hồi của mentor:</b><div class="pre">${esc(r.reply)}</div></div>` : ''}
-      ${r.status === 'pending' ? (isMentor ? `<div class="row"><button class="btn sm primary" data-act="mreq-respond" data-id="${r.id}" data-action="accept">Chấp nhận</button>
-          <button class="btn sm danger" data-act="mreq-respond" data-id="${r.id}" data-action="decline">Từ chối</button></div>`
-        : `<button class="btn sm" data-act="mreq-cancel" data-id="${r.id}">Hủy yêu cầu</button>`) : ''}
-    </div>`).join('') : empty(isMentor ? 'Chưa có yêu cầu nào.' : 'Bạn chưa gửi yêu cầu nào.')}`;
+  const received = list.filter((r) => r.status === 'pending' && r.direction === 'received');
+  const sent = list.filter((r) => r.status === 'pending' && r.direction === 'sent');
+  const active = list.filter((r) => r.status === 'accepted');
+  const history = list.filter((r) => !['pending', 'accepted'].includes(r.status));
+  const who = (r) => `<b>${esc(r.other.full_name)}</b> <span class="small muted">${isMentor ? `(mentee, khóa ${r.mentee_cohort})` : `(mentor, khóa ${r.mentor_cohort})`}</span>`;
+  const meta = (r) => `<div class="small muted">Môn: ${esc(r.subject_name)}${r.group_name ? ' · Nhóm: ' + esc(r.group_name) : ''} · ${fmt(r.created_at)}</div>`;
+  const card = (r, actions) => `<div class="card"><div class="row between"><div>${who(r)}${meta(r)}</div>${statusBadge(r.status)}</div>
+    <p class="pre" style="margin-top:.5rem">${esc(r.message)}</p>
+    ${r.reply ? `<div class="notice" style="border-color:var(--mentor);background:var(--mentor-soft)"><b>Phản hồi:</b><div class="pre">${esc(r.reply)}</div></div>` : ''}
+    ${actions ? `<div class="row">${actions}</div>` : ''}</div>`;
+  const section = (title, items, render, emptyText) => `<h2 style="margin-top:1.4rem">${title} <span class="badge gray">${items.length}</span></h2>${items.length ? items.map(render).join('') : `<p class="small muted">${emptyText}</p>`}`;
+  return `<div class="page-head"><div><h1>${isMentor ? 'Kết nối với mentee' : 'Kết nối của tôi'}</h1>
+      <p class="muted">${isMentor ? 'Mentee có thể gửi yêu cầu cho bạn, hoặc bạn chủ động mời mentee ở trang "Mentee của tôi".' : 'Bạn có thể gửi yêu cầu cho mentor, và mentor của nhóm cũng có thể mời bạn kết nối.'} Đã kết nối thì nhắn tin riêng được.</p></div>
+      <a class="btn primary" href="${isMentor ? '#/mentees' : '#/mentors'}">${isMentor ? 'Mời mentee' : 'Tìm mentor'}</a></div>
+    ${section('Lời mời nhận được', received, (r) => card(r, `<button class="btn sm primary" data-act="mreq-respond" data-id="${r.id}" data-action="accept">Chấp nhận</button>
+      <button class="btn sm danger" data-act="mreq-respond" data-id="${r.id}" data-action="decline">Từ chối</button>`), 'Không có lời mời nào đang chờ bạn.')}
+    ${section('Đang kết nối', active, (r) => card(r, `<a class="btn sm primary" href="#/messages/${r.other.id}">💬 Nhắn tin</a>
+      <button class="btn sm danger" data-act="mreq-end" data-id="${r.id}">Kết thúc kết nối</button>`), 'Chưa có kết nối nào.')}
+    ${section('Đã gửi, đang chờ', sent, (r) => card(r, `<button class="btn sm" data-act="mreq-cancel" data-id="${r.id}">Hủy lời mời</button>`), 'Không có lời mời nào bạn đã gửi đang chờ.')}
+    ${history.length ? section('Lịch sử', history, (r) => card(r, ''), '') : ''}`;
+}
+
+async function pageMentees() {
+  const d = await api('GET', '/mentees');
+  window.__mentees = d.mentees; window.__mySubjects = d.subjects;
+  const st = { none: '<span class="badge gray">Chưa kết nối</span>', invited: '<span class="badge warn">Đã mời, chờ phản hồi</span>', requested: '<span class="badge warn">Mentee đã gửi yêu cầu</span>', connected: '<span class="badge ok">Đã kết nối</span>' };
+  return `<div class="page-head"><div><h1>Mentee của tôi</h1><p class="muted">Sinh viên trong các nhóm bạn hướng dẫn. Bạn có thể nhắn tin riêng hoặc mời kết nối để hỗ trợ lâu dài (kể cả sau khi nhóm kết thúc).</p></div></div>
+    <div class="card table-wrap">${d.mentees.length ? `<table><tr><th>Mentee</th><th>Lớp</th><th>Nhóm</th><th>Kết nối</th><th></th></tr>
+      ${d.mentees.map((x) => `<tr><td><b>${esc(x.full_name)}</b><div class="small muted">Khóa ${x.cohort}</div></td><td>${esc(x.class_name || '—')}</td>
+        <td><a href="#/groups/${x.group_id}">${esc(x.group_name)}</a><div class="small muted">${esc(x.subject_name)}</div></td><td>${st[x.connection]}</td>
+        <td class="row"><a class="btn sm" href="#/messages/${x.id}">💬 Nhắn tin</a>
+          ${x.connection === 'none' ? `<button class="btn sm primary" data-act="mentor-invite" data-id="${x.id}">Mời kết nối</button>` : x.connection === 'requested' ? '<a class="btn sm" href="#/connections">Xem yêu cầu</a>' : ''}</td></tr>`).join('')}</table>`
+      : empty('Chưa có mentee nào trong các nhóm bạn hướng dẫn.')}</div>`;
+}
+
+// ============ Tin nhắn riêng ============
+async function pageMessages(withId) {
+  // Tải cuộc trò chuyện trước (đánh dấu đã đọc) rồi mới tải danh sách, để số tin chưa đọc chính xác
+  const conv = withId ? await api('GET', `/dm/${withId}`) : null;
+  const contacts = await api('GET', '/dm');
+  if (withId) ME.dm_unread = contacts.reduce((n, c) => n + c.unread, 0);
+  window.__dmWith = withId;
+  const list = contacts.length ? contacts.map((c) => `<a class="dm-contact ${c.id === withId ? 'active' : ''}" href="#/messages/${c.id}">
+      <div class="row between"><b>${esc(c.full_name)}</b>${c.unread ? `<span class="pill-count">${c.unread}</span>` : ''}</div>
+      <div class="small muted">${roleBadge(c.role)} ${c.connected ? '· Đã kết nối' : c.same_group ? '· Cùng nhóm' : ''}${c.blocked ? ' · <span style="color:var(--danger)">Đã chặn</span>' : ''}</div>
+      ${c.last ? `<div class="small muted dm-last">${c.last.mine ? 'Bạn: ' : ''}${esc(c.last.content)}</div>` : ''}</a>`).join('')
+    : `<p class="small muted" style="padding:1rem">Chưa có ai để nhắn. Bạn nhắn tin được với ${ME.role === 'mentee' ? 'mentor đã kết nối' : 'mentee đã kết nối'} hoặc thành viên cùng nhóm.</p>`;
+  let right = '<div class="empty">Chọn một người ở danh sách bên trái để nhắn tin.</div>';
+  let after;
+  if (conv) {
+    right = `<div class="row between" style="padding-bottom:.6rem;border-bottom:1px solid var(--line);margin-bottom:.6rem">
+        <div><b>${esc(conv.user.full_name)}</b> ${roleBadge(conv.user.role)} <span class="small muted">khóa ${conv.user.cohort}</span></div>
+        <button class="btn sm ${conv.blocked ? '' : 'danger'}" data-act="dm-block" data-id="${withId}" data-blocked="${conv.blocked ? 1 : 0}">${conv.blocked ? 'Bỏ chặn' : 'Chặn'}</button></div>
+      <div class="chat" id="dm-box" style="height:380px"></div>
+      ${conv.can_send ? `<p class="small muted" style="margin:.5rem 0 0">Tin nhắn riêng chỉ hai bạn đọc được. Ngôn từ không phù hợp sẽ bị chặn.</p>
+        <form class="chat-form" data-form="dm" data-id="${withId}"><textarea name="content" placeholder="Nhập tin nhắn… (Enter để gửi)" maxlength="2000" required></textarea><button class="btn primary">Gửi</button></form>`
+        : `<div class="notice" style="margin-top:.6rem">${esc(conv.reason)}</div>`}`;
+    after = () => { renderDm(conv, true); pollTimer = setInterval(() => loadDm(withId), 4000); };
+  }
+  return { html: `<div class="page-head"><h1>Tin nhắn riêng</h1></div><div class="dm-wrap"><div class="card dm-list">${list}</div><div class="card dm-main">${right}</div></div>`, after };
+}
+let lastDmSig = '';
+function renderDm(conv, force) {
+  const box = $('#dm-box');
+  if (!box) return;
+  const sig = conv.messages.map((m) => m.id + ':' + m.is_deleted).join(',');
+  if (!force && sig === lastDmSig) return;
+  lastDmSig = sig;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.innerHTML = conv.messages.length ? conv.messages.map((m) => {
+    const mine = m.sender_id === ME.id;
+    return `<div class="msg ${mine ? 'me' : ''} ${m.is_deleted ? 'deleted' : ''}"><div class="meta"><span>${fmt(m.created_at)}</span>
+      ${mine && m.is_read ? '<span>· Đã xem</span>' : ''}
+      ${!m.is_deleted && mine ? `<button class="btn ghost" data-act="dm-delete" data-id="${m.id}" title="Thu hồi">✕</button>` : ''}
+      ${!m.is_deleted && !mine ? `<button class="btn ghost" data-act="report" data-type="dm" data-id="${m.id}" title="Báo cáo">⚑</button>` : ''}</div>
+      <div class="bubble">${m.is_deleted ? 'Tin nhắn đã bị thu hồi' : esc(m.content)}</div></div>`;
+  }).join('') : empty('Chưa có tin nhắn. Hãy gửi lời chào!');
+  if (force || atBottom) box.scrollTop = box.scrollHeight;
+}
+async function loadDm(id, force) {
+  if (!$('#dm-box')) return;
+  try { renderDm(await api('GET', `/dm/${id}`), force); } catch (e) { clearInterval(pollTimer); }
 }
 
 // ============ Hướng dẫn ôn tập ============
@@ -620,17 +693,17 @@ async function pageAdminReports() {
 }
 async function pageAdminModeration() {
   const d = await api('GET', '/admin/moderation');
-  return `<div class="page-head"><div><h1>Kiểm duyệt ngôn từ</h1><p class="muted small">Tin nhắn thảo luận có ngôn từ tục tĩu bị chặn ngay khi gửi (không được lưu vào nhóm).
-      Bộ lọc nhận diện cả có dấu, không dấu, viết tắt, chèn ký tự (đ.m), lặp chữ và thay số. Vi phạm 3 lần/24 giờ → tạm khóa thảo luận 30 phút.</p></div></div>
+  return `<div class="page-head"><div><h1>Kiểm duyệt ngôn từ</h1><p class="muted small">Mọi nội dung người dùng nhập (thảo luận, tin nhắn riêng, đăng ký, hồ sơ, đề nghị lập nhóm, kết nối mentor, hướng dẫn, báo cáo…) có ngôn từ tục tĩu đều bị chặn ngay khi gửi và không được lưu.
+      Bộ lọc nhận diện cả có dấu, không dấu, viết tắt, chèn ký tự (đ.m), lặp chữ và thay số. Vi phạm 3 lần/24 giờ → tạm khóa nhắn tin 30 phút.</p></div></div>
     <div class="card"><h3>Kiểm tra thử</h3><form data-form="mod-check" class="row"><input type="text" name="text" maxlength="500" placeholder="Nhập một câu để xem bộ lọc có chặn không" style="flex:1;min-width:240px"><button class="btn">Kiểm tra</button></form>
       <div id="mod-result" class="small" style="margin-top:.5rem"></div></div>
     <div class="card"><h3>Từ cấm bổ sung</h3><p class="small muted">Danh sách mặc định có sẵn trong hệ thống. Thêm từ/cụm từ riêng của trường tại đây (khớp cả có dấu và không dấu).</p>
       <form data-form="banned-word" class="row"><input type="text" name="word" required minlength="2" maxlength="40" placeholder="VD: một từ lóng mới" style="max-width:320px"><button class="btn primary">Thêm</button></form>
       <div class="row" style="margin-top:.7rem">${d.custom_words.length ? d.custom_words.map((w) => `<span class="badge gray" style="font-size:.85rem">${esc(w.word)} <button class="btn ghost sm" data-act="banned-del" data-id="${w.id}" title="Xóa" style="padding:0 .2rem">✕</button></span>`).join('') : '<span class="small muted">Chưa có từ bổ sung.</span>'}</div></div>
-    <div class="card table-wrap"><h3>Tin nhắn bị chặn gần đây</h3>${d.logs.length ? `<table><tr><th>Thời gian</th><th>Người gửi</th><th>Nhóm</th><th>Nội dung bị chặn</th><th>Từ vi phạm</th><th></th></tr>
-      ${d.logs.map((l) => `<tr><td class="small">${fmt(l.created_at)}</td><td>${esc(l.full_name)}<div class="small muted">${esc(l.email)} · ${l.total} lần</div></td><td>${esc(l.group_name || '—')}</td>
+    <div class="card table-wrap"><h3>Nội dung bị chặn gần đây</h3>${d.logs.length ? `<table><tr><th>Thời gian</th><th>Người gửi</th><th>Nơi phát hiện</th><th>Nội dung bị chặn</th><th>Từ vi phạm</th><th></th></tr>
+      ${d.logs.map((l) => `<tr><td class="small">${fmt(l.created_at)}</td><td>${l.user_id ? `${esc(l.full_name)}<div class="small muted">${esc(l.email)} · ${l.total} lần</div>` : '<span class="muted">Khách (chưa đăng nhập)</span>'}</td><td>${esc(l.source)}${l.group_name ? `<div class="small muted">${esc(l.group_name)}</div>` : ''}</td>
         <td class="pre small">${esc(l.content)}</td><td><span class="badge danger">${esc(l.matched)}</span></td>
-        <td>${l.is_locked ? '<span class="badge danger">Đã khóa</span>' : `<button class="btn sm danger" data-act="lock" data-id="${l.user_id}" data-lock="1">Khóa tài khoản</button>`}</td></tr>`).join('')}</table>` : empty('Chưa có tin nhắn nào bị chặn.')}</div>`;
+        <td>${!l.user_id ? '' : l.is_locked ? '<span class="badge danger">Đã khóa</span>' : `<button class="btn sm danger" data-act="lock" data-id="${l.user_id}" data-lock="1">Khóa tài khoản</button>`}</td></tr>`).join('')}</table>` : empty('Chưa có nội dung nào bị chặn.')}</div>`;
 }
 async function pageAdminLogs() {
   const logs = await api('GET', '/admin/audit-logs');
@@ -668,6 +741,7 @@ const FORMS = {
     await api('POST', `/groups/${form.dataset.id}/sessions`, { ...d, start_at: new Date(d.start_at).toISOString(), end_at: new Date(d.end_at).toISOString() });
     toast('Đã tạo lịch học.', 'ok'); render();
   },
+  async dm(d, form) { await api('POST', `/dm/${form.dataset.id}`, d); form.reset(); loadDm(form.dataset.id, true); },
   async 'topic-add'(d, form) { await api('POST', `/subjects/${form.dataset.sid}/topics`, d); toast('Đã thêm chủ đề.', 'ok'); render(); },
   async 'mod-check'(d) {
     const r = await api('POST', '/admin/moderation/check', d);
@@ -759,11 +833,24 @@ const ACT = {
   },
   'mreq-respond'(el) {
     const accept = el.dataset.action === 'accept';
-    openModal(accept ? 'Chấp nhận kết nối' : 'Từ chối kết nối', `<div class="field"><label>Phản hồi cho mentee <span class="hint">(VD: lịch rảnh, cách liên hệ)</span></label><textarea name="reply" maxlength="1000"></textarea></div>`,
+    openModal(accept ? 'Chấp nhận kết nối' : 'Từ chối kết nối', `<div class="field"><label>Lời phản hồi <span class="hint">(không bắt buộc)</span></label><textarea name="reply" maxlength="1000"></textarea></div>`,
       async (d) => { const r = await api('POST', `/mentor-requests/${el.dataset.id}/respond`, { ...d, action: el.dataset.action }); toast(r.joined_group ? 'Đã chấp nhận và tham gia nhóm.' : 'Đã phản hồi.', 'ok'); render(); },
       accept ? 'Chấp nhận' : 'Từ chối', !accept);
   },
-  'mreq-cancel'(el) { confirmDo('Hủy yêu cầu này?', async () => { await api('POST', `/mentor-requests/${el.dataset.id}/cancel`); render(); }); },
+  'mreq-cancel'(el) { confirmDo('Hủy lời mời này?', async () => { await api('POST', `/mentor-requests/${el.dataset.id}/cancel`); render(); }); },
+  'mreq-end'(el) { confirmDo('Kết thúc kết nối? Hai bạn sẽ không nhắn tin riêng được nữa (trừ khi đang cùng nhóm).', async () => { await api('POST', `/mentor-requests/${el.dataset.id}/end`); toast('Đã kết thúc kết nối.', 'ok'); render(); }); },
+  'mentor-invite'(el) {
+    const x = window.__mentees.find((m) => m.id === Number(el.dataset.id));
+    openModal(`Mời ${x.full_name} kết nối`, `<p class="small muted">Mentee nhận được lời mời và có thể chấp nhận hoặc từ chối. Sau khi kết nối, hai bạn nhắn tin riêng được.</p>
+      <div class="field"><label>Môn hỗ trợ</label><select name="subject_id">${subjectOptions(x.subject_id, window.__mySubjects)}</select></div>
+      <div class="field"><label>Lời nhắn</label><textarea name="message" required minlength="10" maxlength="1000">Chào ${esc(x.full_name)}, anh/chị là mentor nhóm ${esc(x.group_name)}. Em cần hỗ trợ thêm môn này thì kết nối với anh/chị nhé.</textarea></div>`,
+    async (d) => { await api('POST', '/mentor-invites', { ...d, mentee_id: x.id, subject_id: Number(d.subject_id) }); toast('Đã gửi lời mời kết nối.', 'ok'); render(); }, 'Gửi lời mời');
+  },
+  async 'dm-block'(el) {
+    if (el.dataset.blocked === '1') { await api('DELETE', `/dm/${el.dataset.id}/block`); toast('Đã bỏ chặn.', 'ok'); return render(); }
+    confirmDo('Chặn người này? Họ sẽ không nhắn tin riêng cho bạn được nữa.', async () => { await api('POST', `/dm/${el.dataset.id}/block`); toast('Đã chặn.', 'ok'); render(); });
+  },
+  'dm-delete'(el) { confirmDo('Thu hồi tin nhắn này?', async () => { await api('DELETE', `/dm/messages/${el.dataset.id}`); loadDm(window.__dmWith, true); }); },
   'new-guide'() { guideForm(); },
   'edit-guide'() { guideForm(window.__guide); },
   'delete-guide'(el) { confirmDo('Xóa bài hướng dẫn?', async () => { await api('DELETE', `/guides/${el.dataset.id}`); location.hash = '#/guides'; }); },

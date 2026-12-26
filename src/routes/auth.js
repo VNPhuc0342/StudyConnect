@@ -12,6 +12,7 @@ function userWithSubjects(id) {
   const u = db.prepare(`SELECT ${L.PUBLIC_USER} FROM users WHERE id=?`).get(id);
   u.subjects = db.prepare('SELECT s.id,s.code,s.name FROM user_subjects us JOIN subjects s ON s.id=us.subject_id WHERE us.user_id=?').all(id);
   u.unread = db.prepare('SELECT COUNT(*) c FROM notifications WHERE user_id=? AND is_read=0').get(id).c;
+  u.dm_unread = db.prepare('SELECT COUNT(*) c FROM direct_messages WHERE recipient_id=? AND is_read=0 AND is_deleted=0').get(id).c;
   return u;
 }
 

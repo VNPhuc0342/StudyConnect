@@ -7,6 +7,7 @@ const multer = require('multer');
 const { db, tx, DATA_DIR } = require('../db');
 const L = require('../lib');
 const M = require('../moderation');
+const G = require('../contentGuard');
 const { recommendGroups, suggestTopics } = require('../recommender');
 const { checkCapacity } = require('../rules');
 
@@ -360,24 +361,13 @@ r.get('/groups/:id/messages', L.h((req, res) => {
 r.post('/groups/:id/messages', L.h((req, res) => {
   const id = gid(req);
   L.requireMember(id, req.user);
-  // Đang bị tạm khóa chat do vi phạm ngôn từ nhiều lần
-  const muted = M.muteUntil(req.user.id);
-  if (muted) throw new L.HttpError(429, `Bạn bị tạm khóa thảo luận đến ${muted.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })} do gửi ngôn từ không phù hợp nhiều lần.`);
   L.rateLimit(`msg:${req.user.id}`, 20, 60000);
   const content = L.str(req.body?.content, 'Nội dung', { max: 2000 });
-  // Lọc ngôn từ tục tĩu: chặn ngay, KHÔNG lưu vào thảo luận
-  const bad = M.findProfanity(content);
-  if (bad.length) {
-    const strikes = M.logViolation(req.user.id, id, content, bad);
-    const left = M.STRIKES - strikes;
-    if (left <= 0) {
-      db.prepare("SELECT user_id FROM group_members WHERE group_id=? AND role IN ('leader','mentor')").all(id)
-        .forEach((x) => L.notify(x.user_id, `${req.user.full_name} bị tạm khóa thảo luận ${M.MUTE_MIN} phút vì nhiều lần gửi ngôn từ không phù hợp.`, `#/groups/${id}`));
-    }
-    const words = [...new Set(bad.map(M.mask))].slice(0, 3).join(', ');
-    throw L.bad(`Tin nhắn chứa ngôn từ không phù hợp (${words}) nên không được gửi. ` +
-      (left > 0 ? `Vi phạm ${M.STRIKES} lần trong 24 giờ sẽ bị tạm khóa thảo luận ${M.MUTE_MIN} phút (còn ${left} lần).` : `Bạn bị tạm khóa thảo luận ${M.MUTE_MIN} phút.`));
-  }
+  // Lọc ngôn từ: chặn ngay, KHÔNG lưu; vi phạm nhiều lần => tạm khóa nhắn tin, báo mentor của nhóm
+  G.guardMessage(req.user, content, {
+    groupId: id, source: 'Thảo luận nhóm',
+    onMuted: () => L.notifier.sendToGroupMentors(id, `${req.user.full_name} bị tạm khóa nhắn tin ${M.MUTE_MIN} phút vì nhiều lần gửi ngôn từ không phù hợp.`, `#/groups/${id}`),
+  });
   const info = db.prepare('INSERT INTO messages (group_id,user_id,content) VALUES (?,?,?)').run(id, req.user.id, content);
   res.status(201).json({ id: Number(info.lastInsertRowid) });
 }));
@@ -412,6 +402,8 @@ r.post('/groups/:id/documents', (req, res, next) => {
       const id = gid(req);
       const title = L.str(req.body?.title || req.file.originalname, 'Tiêu đề', { max: 150 });
       const original = path.basename(req.file.originalname).slice(0, 200);
+      // Tên tài liệu / tên file cũng không được chứa ngôn từ không phù hợp
+      G.checkText(req.user, `${title} ${original.replace(/[._-]+/g, ' ')}`, { label: 'Tên tài liệu', source: 'Tài liệu nhóm' });
       db.prepare('INSERT INTO documents (group_id,user_id,title,original_name,stored_name,size,mime) VALUES (?,?,?,?,?,?,?)')
         .run(id, req.user.id, title, original, req.file.filename, req.file.size, req.file.mimetype || 'application/octet-stream');
       const g = db.prepare('SELECT name FROM groups WHERE id=?').get(id);

@@ -10,7 +10,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'studyconnect.db');
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 let db = new DatabaseSync(DB_FILE);
 {
   // CSDL tạo bởi phiên bản cũ (lược đồ khác) => sao lưu rồi tạo mới
@@ -148,8 +148,29 @@ CREATE TABLE IF NOT EXISTS mentor_requests (
   group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
   message TEXT NOT NULL,
   reply TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','declined','cancelled')),
+  initiated_by TEXT NOT NULL DEFAULT 'mentee' CHECK (initiated_by IN ('mentee','mentor')), -- ai gửi lời mời kết nối
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','declined','cancelled','ended')),
+  ended_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Tin nhắn riêng 1-1 (chỉ giữa người đã kết nối mentor-mentee hoặc cùng nhóm học)
+CREATE TABLE IF NOT EXISTS direct_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  is_deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Chặn người dùng: người bị chặn không nhắn tin riêng được cho người chặn
+CREATE TABLE IF NOT EXISTS user_blocks (
+  blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (blocker_id, blocked_id)
 );
 
 CREATE TABLE IF NOT EXISTS guides (
@@ -165,7 +186,7 @@ CREATE TABLE IF NOT EXISTS guides (
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  target_type TEXT NOT NULL CHECK (target_type IN ('group','message','document','user','guide')),
+  target_type TEXT NOT NULL CHECK (target_type IN ('group','message','document','user','guide','dm')),
   target_id INTEGER NOT NULL,
   target_snapshot TEXT NOT NULL DEFAULT '',  -- bản sao nội dung bị báo cáo, để admin xử lý mà không cần đọc toàn bộ nhóm
   target_owner_id INTEGER,
@@ -197,8 +218,9 @@ CREATE TABLE IF NOT EXISTS banned_words (
 -- Nhật ký tin nhắn bị chặn vì ngôn từ không phù hợp
 CREATE TABLE IF NOT EXISTS moderation_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,  -- NULL nếu chưa đăng nhập (VD form đăng ký)
   group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
+  source TEXT NOT NULL DEFAULT 'Thảo luận nhóm',           -- nơi phát hiện vi phạm
   content TEXT NOT NULL,
   matched TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -236,6 +258,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_study_sessions_group ON study_sessions(group_id, start_at);
 CREATE INDEX IF NOT EXISTS idx_documents_group ON documents(group_id);
 CREATE INDEX IF NOT EXISTS idx_modlogs_user ON moderation_logs(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_dm_pair ON direct_messages(sender_id, recipient_id, id);
+CREATE INDEX IF NOT EXISTS idx_dm_recipient ON direct_messages(recipient_id, is_read);
+CREATE INDEX IF NOT EXISTS idx_mentor_requests_pair ON mentor_requests(mentee_id, mentor_id, status);
 `);
 
 db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -313,6 +338,11 @@ function seed() {
     g.run('Ôn Hệ điều hành giữa kỳ', null, 'CSC10007', 'Hệ điều hành', 4, HK, 'TS. Phạm Quốc Huy', '', 'Ôn lập lịch CPU, đồng bộ hóa, quản lý bộ nhớ; giải bài tập chương 3–5.', 6, 'Tối T6', 4, null, 'pending', null);
     db.prepare("UPDATE groups SET reviewed_at=NULL WHERE status='pending'").run();
     gm.run(4, 4, 'member', C(1));
+    // Kết nối mẫu: mentee An đã kết nối mentor Khoa; mentor Hà mời mentee Cường (đang chờ)
+    db.prepare("INSERT INTO mentor_requests (mentee_id,mentor_id,subject_id,message,reply,initiated_by,status) VALUES (4,2,1,'Anh hướng dẫn em thêm phần con trỏ được không ạ?','Ok em, nhắn anh khi cần nhé.','mentee','accepted')").run();
+    db.prepare("INSERT INTO mentor_requests (mentee_id,mentor_id,subject_id,message,initiated_by) VALUES (6,3,2,'Chị thấy em đang học Vi tích phân, cần hỗ trợ thì kết nối với chị nhé.','mentor')").run();
+    db.prepare('INSERT INTO direct_messages (sender_id,recipient_id,content) VALUES (4,2,?)').run('Anh ơi bài con trỏ hai chiều câu 3 em chưa hiểu ạ.');
+    db.prepare('INSERT INTO direct_messages (sender_id,recipient_id,content) VALUES (2,4,?)').run('Em vẽ sơ đồ bộ nhớ ra trước nhé, tối nay anh giải thích.');
     // Một yêu cầu tham gia đang chờ mentor duyệt
     db.prepare('INSERT INTO join_requests (group_id,user_id,class_name,message) VALUES (?,?,?,?)').run(1, 6, `${Y % 100}CTT3`, 'Em muốn ôn thêm phần con trỏ hai chiều ạ.');
     db.prepare('INSERT INTO messages (group_id,user_id,content) VALUES (?,?,?)').run(1, 4, 'Chào mọi người, tối thứ 3 mình bắt đầu từ chương con trỏ nhé!');

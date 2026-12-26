@@ -47,10 +47,13 @@ function createApp() {
       return next(new L.HttpError(403, 'Bạn cần đổi mật khẩu tạm trước khi tiếp tục.'));
     next();
   });
+  // Chặn ngôn từ tục tĩu trên mọi dữ liệu gửi lên (src/contentGuard.js)
+  app.use('/api', require('./src/contentGuard').guardBody);
   app.use('/api', require('./src/routes/auth'));
   app.use('/api/admin', require('./src/routes/admin'));
   app.use('/api', require('./src/routes/groups'));
   app.use('/api', require('./src/routes/community'));
+  app.use('/api', require('./src/routes/messages'));
   app.use('/api', (_req, _res, next) => next(L.notFound('API không tồn tại.')));
 
   app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
