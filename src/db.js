@@ -286,7 +286,8 @@ function seed() {
     ].forEach((s) => subj.run(...s));
 
     const u = db.prepare('INSERT INTO users (email,password_hash,full_name,student_code,cohort,role,bio) VALUES (?,?,?,?,?,?,?)');
-    u.run('admin@studyconnect.local', pw('Admin@123'), 'Quản trị viên', 'ADMIN001', Y - 6, 'admin', 'Tài khoản quản trị hệ thống');
+    // Khi triển khai công khai, đặt biến môi trường ADMIN_PASSWORD để không dùng mật khẩu mẫu
+    u.run('admin@studyconnect.local', pw(process.env.ADMIN_PASSWORD || 'Admin@123'), 'Quản trị viên', 'ADMIN001', Y - 6, 'admin', 'Tài khoản quản trị hệ thống');
     u.run('mentor@studyconnect.local', pw('Mentor@123'), 'Trần Minh Khoa', '21120001', Y - 4, 'mentor', 'SV năm 4 ngành KTPM, từng làm trợ giảng KTLT.');
     u.run('mentor2@studyconnect.local', pw('Mentor@123'), 'Lê Thu Hà', '22120002', Y - 3, 'mentor', 'SV năm 3, thích Toán và CTDL.');
     u.run('mentee@studyconnect.local', pw('Mentee@123'), 'Nguyễn Văn An', '25120001', Y, 'mentee', 'SV năm nhất, cần ôn KTLT.');
