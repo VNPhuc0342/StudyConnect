@@ -60,4 +60,42 @@ function suggestTopics(topics, sessionTitles, { limit = 3, log = console.error }
   }
 }
 
-module.exports = { recommendGroups, suggestTopics, ruleScorer, toPublic };
+/**
+ * Gợi ý khung giờ học chung từ lịch rảnh của các thành viên.
+ * Ghép các giờ liền nhau trong cùng một ngày thành khối (tối đa maxLen giờ) có cùng tập người rảnh tối thiểu,
+ * ưu tiên: nhiều sinh viên rảnh nhất → có mentor rảnh → khối dài hơn (≥ minLen giờ) → sớm trong tuần.
+ * @param {{id:number, role:string, slots:string[]}[]} members role: 'leader' | 'mentor' (mentor) hoặc 'member' (sinh viên)
+ * @returns {{day:number, start:number, end:number, students:number, totalStudents:number, mentorFree:boolean, free:number[]}[]}
+ */
+function suggestSlots(members, { days = [1, 2, 3, 4, 5, 6, 7], hours = Array.from({ length: 15 }, (_, i) => 7 + i), minLen = 2, maxLen = 3, limit = 3 } = {}) {
+  const isMentor = (m) => m.role === 'leader' || m.role === 'mentor';
+  const students = members.filter((m) => !isMentor(m));
+  const sets = members.map((m) => ({ ...m, set: new Set(m.slots || []) }));
+  const freeAt = (d, h) => sets.filter((m) => m.set.has(`${d}-${h}`));
+  const blocks = [];
+  for (const d of days) {
+    for (let i = 0; i < hours.length; i++) {
+      for (let len = minLen; len <= maxLen && i + len <= hours.length; len++) {
+        const hs = hours.slice(i, i + len);
+        // người rảnh SUỐT cả khối
+        let free = freeAt(d, hs[0]);
+        for (const h of hs.slice(1)) { const f = new Set(freeAt(d, h).map((m) => m.id)); free = free.filter((m) => f.has(m.id)); }
+        const st = free.filter((m) => !isMentor(m)).length;
+        if (st === 0) continue;
+        blocks.push({ day: d, start: hs[0], end: hs[hs.length - 1] + 1, students: st, totalStudents: students.length,
+          mentorFree: free.some(isMentor), free: free.map((m) => m.id) });
+      }
+    }
+  }
+  blocks.sort((a, b) => b.students - a.students || b.mentorFree - a.mentorFree || (b.end - b.start) - (a.end - a.start) || a.day - b.day || a.start - b.start);
+  // Bỏ các khối trùng giờ với khối đã chọn (cùng ngày, giao nhau)
+  const picked = [];
+  for (const b of blocks) {
+    if (picked.some((p) => p.day === b.day && b.start < p.end && p.start < b.end)) continue;
+    picked.push(b);
+    if (picked.length >= limit) break;
+  }
+  return picked;
+}
+
+module.exports = { recommendGroups, suggestTopics, ruleScorer, toPublic, suggestSlots };

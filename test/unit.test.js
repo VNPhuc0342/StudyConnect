@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-unit-'));
-const { checkCapacity, hasSlot } = require('../src/rules');
-const { recommendGroups, suggestTopics } = require('../src/recommender');
+const { checkCapacity, hasSlot, normalizeSlots } = require('../src/rules');
+const { recommendGroups, suggestTopics, suggestSlots } = require('../src/recommender');
 const { createNotifier } = require('../src/notifier');
 const { findProfanity, mask } = require('../src/moderation');
 
@@ -80,4 +80,26 @@ test('findProfanity: bắt biến thể né lọc, không bắt nhầm từ thư
   for (const t of ['đụ', 'Đ.M', 'vcl', 'đ1t', 'fuuuck', 'ĐỊTMẸ']) assert.ok(findProfanity(t).length, t);
   for (const t of ['buổi học', 'đeo kính', 'các bạn', 'đĩa', 'đụng lịch', 'môn VL', 'quả óc chó']) assert.equal(findProfanity(t).length, 0, t);
   assert.equal(mask('địt'), 'đ*t');
+});
+
+// ---------- Lịch rảnh ----------
+test('normalizeSlots: bỏ trùng, sắp xếp, từ chối ô sai', () => {
+  assert.deepEqual(normalizeSlots(['3-20', '2-19', '2-19', '2-7']).value, ['2-7', '2-19', '3-20']);
+  for (const bad of [['8-10'], ['1-6'], ['1-22'], ['abc'], 'x']) assert.equal(normalizeSlots(bad).ok, false, JSON.stringify(bad));
+  assert.deepEqual(normalizeSlots([]).value, []);
+});
+test('suggestSlots: chọn khối giờ nhiều sinh viên rảnh nhất, ưu tiên có mentor, không trùng giờ', () => {
+  const r = (d, a, b) => Array.from({ length: b - a }, (_, i) => `${d}-${a + i}`);
+  const members = [
+    { id: 1, role: 'leader', slots: [...r(2, 19, 22), ...r(5, 8, 10)] },      // mentor
+    { id: 2, role: 'member', slots: [...r(2, 19, 22), ...r(5, 8, 10)] },
+    { id: 3, role: 'member', slots: [...r(2, 19, 21), ...r(5, 8, 10)] },
+    { id: 4, role: 'member', slots: [...r(5, 8, 10), ...r(6, 14, 16)] },
+  ];
+  const s = suggestSlots(members);
+  assert.deepEqual([s[0].day, s[0].start, s[0].end, s[0].students, s[0].mentorFree], [5, 8, 10, 3, true]); // T6 8–10h: 3/3 SV + mentor
+  assert.deepEqual([s[1].day, s[1].start, s[1].end, s[1].students], [2, 19, 21, 2]);
+  for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++)
+    assert.ok(!(s[i].day === s[j].day && s[i].start < s[j].end && s[j].start < s[i].end), 'các gợi ý không được trùng giờ');
+  assert.deepEqual(suggestSlots([{ id: 1, role: 'leader', slots: r(2, 19, 22) }]), []); // không có SV rảnh => không gợi ý
 });

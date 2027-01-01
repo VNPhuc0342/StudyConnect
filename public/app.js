@@ -299,7 +299,7 @@ async function pageGroup(id, tab) {
   const isLeader = g.my_role === 'leader';                 // trưởng nhóm = mentor phụ trách
   const isMentor = isLeader || g.my_role === 'mentor';     // mọi mentor của nhóm
   const isCreator = g.creator.id === ME.id;
-  const tabs = [['chat', 'Thảo luận'], ['docs', 'Tài liệu'], ['schedule', 'Lịch học'], ['topics', 'Chủ đề ôn tập'], ['members', 'Thành viên']];
+  const tabs = [['chat', 'Thảo luận'], ['docs', 'Tài liệu'], ['avail', 'Lịch rảnh'], ['schedule', 'Lịch học'], ['topics', 'Chủ đề ôn tập'], ['members', 'Thành viên']];
   if (isMentor) tabs.push(['requests', `Yêu cầu tham gia${g.pending_requests ? ` (${g.pending_requests})` : ''}`]);
   if (!tabs.some((t) => t[0] === tab)) tab = 'chat';
   const mentorNames = (g.mentor_list || []).map((m) => esc(m.full_name)).join(', ');
@@ -352,13 +352,38 @@ async function pageGroup(id, tab) {
     const canCreate = isMentor;
     body = `${canCreate ? `<div class="card"><h3>Thêm buổi học</h3><form data-form="session" data-id="${id}">
         <div class="field"><label>Chủ đề</label><input type="text" name="title" required maxlength="120" placeholder="VD: Ôn chương con trỏ" value="${esc(new URLSearchParams(location.hash.split('?')[1] || '').get('topic') || '')}"></div>
-        <div class="row"><div class="field" style="flex:1"><label>Bắt đầu</label><input type="datetime-local" name="start_at" required></div>
-        <div class="field" style="flex:1"><label>Kết thúc</label><input type="datetime-local" name="end_at" required></div></div>
+        <div class="row"><div class="field" style="flex:1"><label>Bắt đầu</label><input type="datetime-local" name="start_at" required value="${esc(qp('start'))}"></div>
+        <div class="field" style="flex:1"><label>Kết thúc</label><input type="datetime-local" name="end_at" required value="${esc(qp('end'))}"></div></div>
         <div class="field"><label>Địa điểm / link họp</label><input type="text" name="location" maxlength="200" placeholder="Phòng I.82 hoặc link Google Meet"></div>
         <button class="btn primary">Tạo lịch</button></form></div>` : '<p class="small muted">Mentor của nhóm sẽ tạo lịch học.</p>'}
       <div class="card">${ss.length ? ss.map((s) => `<div class="row between" style="padding:.5rem 0;border-bottom:1px solid var(--line)">
         <div><b>${esc(s.title)}</b><div class="small muted">${fmtDay(s.start_at)}, ${fmtTime(s.start_at)}–${fmtTime(s.end_at)}${s.location ? ' · ' + esc(s.location) : ''} · tạo bởi ${esc(s.creator || '')}</div></div>
         ${isMentor ? `<button class="btn sm danger" data-act="delete-session" data-id="${s.id}">Xóa</button>` : ''}</div>`).join('') : empty('Chưa có buổi học nào sắp tới.')}</div>`;
+  } else if (tab === 'avail') {
+    const [av, mine] = await Promise.all([api('GET', `/groups/${id}/availability`), api('GET', '/me/availability')]);
+    window.__av = av;
+    const set = av.members.filter((m) => m.has_set);
+    const missing = av.members.filter((m) => !m.has_set);
+    const sug = av.suggestions.map((x, i) => {
+      const st = toLocalInput(nextOccurrence(x.day, x.start)), en = toLocalInput(nextOccurrence(x.day, x.start, x.end - x.start));
+      return `<div class="row between" style="padding:.55rem 0;border-bottom:1px solid var(--line)">
+        <div><span class="badge ok">Đề xuất ${i + 1}</span> <b>${DAY_NAME[x.day]}, ${x.start}:00–${x.end}:00</b>
+          <div class="small muted">${x.students}/${x.totalStudents} sinh viên rảnh · ${x.mentorFree ? '<span style="color:var(--mentor)">★ có mentor rảnh</span>' : 'chưa có mentor rảnh'}</div></div>
+        ${isMentor ? `<a class="btn sm primary" href="#/groups/${id}/schedule?start=${encodeURIComponent(st)}&end=${encodeURIComponent(en)}">Lên lịch buổi học</a>` : ''}</div>`;
+    }).join('');
+    body = `${mine.updated_at ? '' : '<div class="notice"><b>Bạn chưa chọn lịch rảnh.</b> Tô các ô bạn rảnh ở bảng "Lịch rảnh của bạn" bên dưới rồi bấm Lưu để cả nhóm dễ chốt giờ học.</div>'}
+      <div class="card"><h3>Khung giờ đề xuất</h3>
+        <p class="small muted">Tính từ lịch rảnh của ${set.length}/${av.members.length} thành viên đã điền: ưu tiên khung 2–3 giờ liền có nhiều sinh viên rảnh nhất và có mentor.</p>
+        ${sug || empty('Chưa đủ dữ liệu để đề xuất — hãy nhắc mọi người điền lịch rảnh.')}</div>
+      <div class="card"><div class="row between"><h3 style="margin:0">Lịch rảnh của cả nhóm</h3>${availLegend(set.length)}</div>
+        <p class="small muted">Ô càng đậm càng nhiều người rảnh · ★ = có mentor rảnh. Bấm vào một ô để xem ai rảnh.</p>
+        ${availGrid('heat', { members: set })}
+        <div id="av-detail" class="small" style="margin-top:.6rem"></div>
+        ${missing.length ? `<p class="small muted" style="margin-top:.6rem">Chưa điền lịch rảnh: ${missing.map((m) => esc(m.full_name)).join(', ')}</p>` : ''}</div>
+      <div class="card"><h3>Lịch rảnh của bạn</h3><p class="small muted">Nhấn giữ rồi kéo (hoặc vuốt trên điện thoại) để tô nhiều ô cùng lúc. Lịch này dùng chung cho mọi nhóm bạn tham gia.</p>
+        ${availGrid('edit', { slots: mine.slots })}
+        <div class="row" style="margin-top:.7rem"><button class="btn primary" data-act="av-save">Lưu lịch rảnh</button><button class="btn" data-act="av-clear">Xóa hết</button>
+        <span class="small muted">${mine.updated_at ? 'Cập nhật ' + fmt(mine.updated_at) : ''}</span></div></div>`;
   } else if (tab === 'topics') {
     const [sug, tp] = await Promise.all([api('GET', `/groups/${id}/topics`), api('GET', `/subjects/${g.subject.id}/topics`)]);
     const planLink = (t) => isMentor ? `<a class="btn sm primary" href="#/groups/${id}/schedule?topic=${encodeURIComponent(t.title)}">Lên lịch</a>` : '';
@@ -403,6 +428,68 @@ async function pageApprovals() {
   return `<div class="page-head"><div><h1>Duyệt thành viên</h1><p class="muted">Yêu cầu xin vào các nhóm bạn đang làm mentor. Kiểm tra lớp đang học trước khi duyệt.</p></div></div>
     <div class="card table-wrap">${reqs.length ? requestRows(reqs, true, true) : empty('Không có yêu cầu nào đang chờ duyệt.')}</div>`;
 }
+// ============ Lịch rảnh (bảng tô theo tuần) ============
+const AV_DAYS = [1, 2, 3, 4, 5, 6, 7];
+const AV_HOURS = Array.from({ length: 15 }, (_, i) => 7 + i);
+const DAY_SHORT = { 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7', 7: 'CN' };
+const DAY_NAME = { 1: 'Thứ 2', 2: 'Thứ 3', 3: 'Thứ 4', 4: 'Thứ 5', 5: 'Thứ 6', 6: 'Thứ 7', 7: 'Chủ nhật' };
+const qp = (k) => new URLSearchParams(location.hash.split('?')[1] || '').get(k) || '';
+/** Lần gần nhất sắp tới của (thứ, giờ) theo giờ máy người dùng; day: 1=T2..7=CN */
+function nextOccurrence(day, hour, addHours = 0) {
+  const now = new Date();
+  const d = new Date(now); d.setHours(hour, 0, 0, 0);
+  const target = day % 7; // JS: 0=CN
+  let diff = (target - now.getDay() + 7) % 7;
+  if (diff === 0 && d <= now) diff = 7;
+  d.setDate(d.getDate() + diff);
+  d.setHours(d.getHours() + addHours);
+  return d;
+}
+const toLocalInput = (d) => { const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const heatColor = (ratio) => (ratio <= 0 ? '#f1f4f9' : `hsl(145, ${45 + ratio * 20}%, ${92 - ratio * 50}%)`);
+function availLegend(n) {
+  if (!n) return '';
+  const steps = [...new Set([0, Math.ceil(n / 3), Math.ceil((2 * n) / 3), n])];
+  return `<div class="row small">${steps.map((k) => `<span class="row" style="gap:.25rem"><span class="av-swatch" style="background:${heatColor(k / n)}"></span>${k}</span>`).join('')}<span class="muted">người rảnh</span></div>`;
+}
+function availGrid(mode, { slots = [], members = [] }) {
+  const mine = new Set(slots);
+  const mentorRole = (r) => r === 'leader' || r === 'mentor';
+  let cells = '<div class="av-corner"></div>' + AV_DAYS.map((d) => `<div class="av-head">${DAY_SHORT[d]}</div>`).join('');
+  for (const h of AV_HOURS) {
+    cells += `<div class="av-hour">${h}h</div>`;
+    for (const d of AV_DAYS) {
+      const key = `${d}-${h}`;
+      if (mode === 'edit') {
+        cells += `<div class="av-cell ${mine.has(key) ? 'on' : ''}" data-slot="${key}" title="${DAY_NAME[d]} ${h}:00–${h + 1}:00"></div>`;
+      } else {
+        const free = members.filter((m) => m.slots.includes(key));
+        const mentor = free.some((m) => mentorRole(m.role));
+        const ratio = members.length ? free.length / members.length : 0;
+        cells += `<div class="av-cell heat" data-act="av-cell" data-slot="${key}" style="background:${heatColor(ratio)};color:${ratio > 0.6 ? '#fff' : 'var(--ink)'}"
+          title="${DAY_NAME[d]} ${h}:00 · ${free.length}/${members.length} rảnh">${free.length || ''}${mentor ? '<span class="av-star">★</span>' : ''}</div>`;
+      }
+    }
+  }
+  return `<div class="av-grid ${mode}" data-av="${mode}">${cells}</div>`;
+}
+// Tô bằng kéo chuột / vuốt (pointer events): ô đầu tiên quyết định đang "tô" hay "xóa"
+let avDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const cell = e.target.closest('.av-grid[data-av=edit] .av-cell');
+  if (!cell) return;
+  e.preventDefault();
+  avDrag = { on: !cell.classList.contains('on'), grid: cell.parentElement };
+  cell.classList.toggle('on', avDrag.on);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!avDrag) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const cell = el && el.closest('.av-cell');
+  if (cell && cell.parentElement === avDrag.grid) cell.classList.toggle('on', avDrag.on);
+});
+['pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, () => { avDrag = null; }));
+
 let lastChatSig = '';
 async function loadChat(id, force) {
   const box = $('#chat');
@@ -598,6 +685,9 @@ async function pageProfile() {
           : ME.role === 'mentor' ? `<div class="field"><label>Môn được duyệt hướng dẫn</label><div class="row">${ME.subjects.map((s) => `<span class="badge mentor">${esc(s.name)}</span>`).join('') || '—'}</div><p class="hint">Môn hướng dẫn do quản trị viên cấp.</p></div>` : ''}
         <button class="btn primary">Lưu hồ sơ</button></form></div>
     ${ME.role === 'mentee' ? '<div class="card"><h2>Quyền mentor</h2><p class="small muted">Quyền mentor chỉ do quản trị viên cấp cho sinh viên khóa trên đã được xác minh. Liên hệ quản trị viên nếu bạn muốn hỗ trợ các nhóm.</p></div>' : ''}
+    ${ME.role !== 'admin' ? `<div class="card"><h2>Lịch rảnh trong tuần</h2><p class="small muted">Dùng để nhóm chọn giờ học chung. Nhấn giữ rồi kéo để tô nhiều ô.</p>
+      ${availGrid('edit', { slots: (await api('GET', '/me/availability')).slots })}
+      <div class="row" style="margin-top:.7rem"><button class="btn primary" data-act="av-save">Lưu lịch rảnh</button><button class="btn" data-act="av-clear">Xóa hết</button></div></div>` : ''}
     ${pw}
     ${reports.length ? `<div class="card"><h2>Báo cáo tôi đã gửi</h2><table><tr><th>Đối tượng</th><th>Lý do</th><th>Trạng thái</th></tr>
       ${reports.map((r) => `<tr><td>${esc(r.target_type)} #${r.target_id}</td><td>${esc(r.reason)}</td><td>${statusBadge(r.status)} <span class="small muted">${esc(r.admin_note)}</span></td></tr>`).join('')}</table></div>` : ''}`;
@@ -908,6 +998,24 @@ const ACT = {
       if (s.id) await api('PUT', `/admin/subjects/${s.id}`, body); else await api('POST', '/admin/subjects', body);
       await loadSubjects(); toast('Đã lưu.', 'ok'); render();
     });
+  },
+  async 'av-save'(el) {
+    const grid = el.closest('.card').querySelector('.av-grid[data-av=edit]');
+    const slots = [...grid.querySelectorAll('.av-cell.on')].map((c) => c.dataset.slot);
+    el.disabled = true;
+    try { await api('PUT', '/me/availability', { slots }); toast(`Đã lưu ${slots.length} ô rảnh.`, 'ok'); if (location.hash.includes('/avail')) render(); } catch (e) { toast(e.message, 'err'); } finally { el.disabled = false; }
+  },
+  'av-clear'(el) { el.closest('.card').querySelectorAll('.av-grid[data-av=edit] .av-cell.on').forEach((c) => c.classList.remove('on')); toast('Đã bỏ chọn tất cả — bấm Lưu để cập nhật.'); },
+  'av-cell'(el) {
+    const [d, h] = el.dataset.slot.split('-').map(Number);
+    const ms = window.__av.members.filter((m) => m.has_set);
+    const free = ms.filter((m) => m.slots.includes(el.dataset.slot));
+    const busy = ms.filter((m) => !m.slots.includes(el.dataset.slot));
+    const name = (m) => `${esc(m.full_name)}${m.role === 'leader' || m.role === 'mentor' ? ' <span class="badge mentor">Mentor</span>' : ''}`;
+    document.querySelectorAll('.av-cell.picked').forEach((c) => c.classList.remove('picked'));
+    el.classList.add('picked');
+    $('#av-detail').innerHTML = `<b>${DAY_NAME[d]}, ${h}:00–${h + 1}:00</b> · <span style="color:var(--ok)">Rảnh (${free.length}):</span> ${free.map(name).join(', ') || '—'}
+      · <span style="color:var(--danger)">Bận (${busy.length}):</span> ${busy.map(name).join(', ') || '—'}`;
   },
   'topic-del'(el) { confirmDo('Xóa chủ đề này khỏi môn học?', async () => { await api('DELETE', `/topics/${el.dataset.id}`); render(); }); },
   'banned-del'(el) { confirmDo('Xóa từ này khỏi danh sách cấm?', async () => { await api('DELETE', `/admin/banned-words/${el.dataset.id}`); render(); }); },

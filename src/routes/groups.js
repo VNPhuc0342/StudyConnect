@@ -8,8 +8,8 @@ const { db, tx, DATA_DIR } = require('../db');
 const L = require('../lib');
 const M = require('../moderation');
 const G = require('../contentGuard');
-const { recommendGroups, suggestTopics } = require('../recommender');
-const { checkCapacity } = require('../rules');
+const { recommendGroups, suggestTopics, suggestSlots } = require('../recommender');
+const { checkCapacity, normalizeSlots } = require('../rules');
 
 const r = express.Router();
 r.use(L.requireAuth);
@@ -333,7 +333,7 @@ r.post('/groups/:id/requests/:rid', L.h((req, res) => {
       addMember(id, u.id, 'member', jr.class_name); // kiểm tra lại sức chứa tại thời điểm duyệt
     }
     db.prepare('UPDATE join_requests SET status=?, handled_by=?, note=? WHERE id=?').run(action === 'approve' ? 'approved' : 'rejected', req.user.id, note, rid);
-    L.notify(jr.user_id, action === 'approve' ? `Mentor đã duyệt bạn vào nhóm "${group.name}".` : `Yêu cầu tham gia "${group.name}" bị từ chối.${note ? ' ' + note : ''}`, `#/groups/${id}`);
+    L.notify(jr.user_id, action === 'approve' ? `Mentor đã duyệt bạn vào nhóm "${group.name}". Hãy chọn lịch rảnh trong tab Lịch rảnh để nhóm chốt giờ học.` : `Yêu cầu tham gia "${group.name}" bị từ chối.${note ? ' ' + note : ''}`, `#/groups/${id}`);
   });
   res.json({ ok: true });
 }));
@@ -468,6 +468,29 @@ r.delete('/sessions/:sid', L.h((req, res) => {
   if (!L.isMentorRole(role)) throw L.forbidden();
   db.prepare('DELETE FROM study_sessions WHERE id=?').run(s.id);
   res.json({ ok: true });
+}));
+
+// ---------- Lịch rảnh trong tuần ----------
+const readSlots = (uid) => { const r0 = db.prepare('SELECT slots, updated_at FROM user_availability WHERE user_id=?').get(uid); return r0 ? { slots: JSON.parse(r0.slots), updated_at: r0.updated_at } : { slots: [], updated_at: null }; };
+
+r.get('/me/availability', L.h((req, res) => res.json(readSlots(req.user.id))));
+r.put('/me/availability', L.h((req, res) => {
+  if (req.user.role === 'admin') throw L.forbidden('Quản trị viên không cần lịch rảnh.');
+  const n = normalizeSlots(req.body?.slots);
+  if (!n.ok) throw L.bad(n.error);
+  db.prepare(`INSERT INTO user_availability (user_id,slots,updated_at) VALUES (?,?,datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET slots=excluded.slots, updated_at=excluded.updated_at`).run(req.user.id, JSON.stringify(n.value));
+  res.json({ ok: true, count: n.value.length });
+}));
+
+/** Lịch rảnh của cả nhóm (chỉ thành viên xem) + gợi ý khung giờ học chung */
+r.get('/groups/:id/availability', L.h((req, res) => {
+  const id = gid(req);
+  L.requireMember(id, req.user);
+  const members = db.prepare(`SELECT u.id, u.full_name, gm.role, gm.class_name FROM group_members gm JOIN users u ON u.id=gm.user_id
+    WHERE gm.group_id=? ORDER BY CASE gm.role WHEN 'leader' THEN 0 WHEN 'mentor' THEN 1 ELSE 2 END, u.full_name`).all(id)
+    .map((m) => { const a = readSlots(m.id); return { ...m, slots: a.slots, has_set: a.updated_at !== null }; });
+  res.json({ members, suggestions: suggestSlots(members.filter((m) => m.has_set)) });
 }));
 
 r.get('/my/schedule', L.h((req, res) => {

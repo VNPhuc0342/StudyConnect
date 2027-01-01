@@ -160,3 +160,18 @@ select[data-act-change] { min-width: 115px; }
 .dm-contact.active { background: var(--primary-soft); }
 .dm-last { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .15rem; }
 @media (max-width: 860px) { .dm-wrap { grid-template-columns: 1fr; } .dm-list { max-height: 240px; } }
+
+/* ---------- Bảng lịch rảnh ---------- */
+.av-grid { display: grid; grid-template-columns: 40px repeat(7, minmax(34px, 1fr)); gap: 3px; user-select: none; -webkit-user-select: none; }
+.av-grid.edit { touch-action: none; }
+.av-head { text-align: center; font-weight: 700; font-size: .8rem; color: var(--muted); padding: .2rem 0; }
+.av-hour { font-size: .72rem; color: var(--muted); text-align: right; padding-right: .3rem; line-height: 26px; }
+.av-cell { height: 26px; border-radius: 5px; background: #f1f4f9; border: 1px solid #e3e8f1; cursor: pointer; position: relative;
+  font-size: .72rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.av-grid.edit .av-cell:hover { border-color: var(--primary); }
+.av-cell.on { background: var(--primary); border-color: var(--primary); }
+.av-cell.heat { border-color: rgba(0,0,0,.04); }
+.av-cell.picked { outline: 2px solid var(--ink); outline-offset: 1px; }
+.av-star { position: absolute; top: -3px; right: 1px; font-size: .62rem; color: var(--mentor); }
+.av-swatch { width: 16px; height: 12px; border-radius: 3px; border: 1px solid #dde3ee; display: inline-block; }
+@media (max-width: 860px) { .av-grid { grid-template-columns: 30px repeat(7, 1fr); gap: 2px; } .av-cell { height: 24px; } }

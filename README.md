@@ -23,7 +23,7 @@ npm start
 | Lệnh | Tác dụng |
 |---|---|
 | `npm start` | Chạy server (đổi cổng bằng biến `PORT`, ví dụ `PORT=8080 npm start`) |
-| `npm test` | Chạy 55 kiểm thử tự động (unit test và kiểm thử tích hợp) |
+| `npm test` | Chạy 58 kiểm thử tự động (unit test và kiểm thử tích hợp) |
 | `npm run backup` | Sao lưu CSDL vào `data/backups/` (giữ 10 bản gần nhất) |
 
 Lần chạy đầu tiên, ứng dụng tạo file `data/studyconnect.db` kèm dữ liệu mẫu. Muốn làm lại từ đầu thì xóa thư mục `data/`. Thư mục `data/` và `node_modules/` không được đưa lên GitHub (xem `.gitignore`).
@@ -91,7 +91,7 @@ test/api.test.js        Kiểm thử tích hợp qua API
 |---|---|
 | Tìm nhóm theo môn học, thời gian; hiển thị số thành viên và nút tham gia | Trang *Tìm nhóm học tập*: lọc theo môn, từ khóa, thời gian, nhóm còn chỗ |
 | Tạo nhóm, tham gia hoặc rời nhóm | Đề nghị lập nhóm (admin duyệt), xin vào nhóm (mentor duyệt), rời nhóm |
-| Chia sẻ tài liệu, thống nhất lịch học | Tab *Tài liệu* và *Lịch học* của nhóm, trang *Lịch học của tôi* |
+| Chia sẻ tài liệu, thống nhất lịch học | Tab *Tài liệu*, *Lịch rảnh* (heatmap và gợi ý khung giờ chung) và *Lịch học* của nhóm, trang *Lịch học của tôi* |
 | Kết nối với khóa trên | Mentor khóa trên (do admin cấp quyền), yêu cầu kết nối, hướng dẫn ôn tập |
 | AI đề xuất nhóm **và chủ đề ôn tập** | *Gợi ý cho bạn* (nhóm) và tab *Chủ đề ôn tập* (gợi ý chủ đề chưa học, mentor bấm "Lên lịch") |
 | Đúng đắn: không tham gia một nhóm hai lần | Khóa chính `(group_id, user_id)` và kiểm tra trong transaction |
@@ -116,6 +116,13 @@ test/api.test.js        Kiểm thử tích hợp qua API
 - Bộ lọc tránh bắt nhầm các từ thường như "buổi học", "đeo kính", "các bạn", "lon nước", "đĩa", "đụng lịch", "môn VL", "mẹ mấy giờ về", "quả óc chó".
 - **Vi phạm 3 lần trong 24 giờ (ở bất kỳ đâu) thì bị tạm khóa nhắn tin 30 phút**, cả thảo luận nhóm lẫn tin nhắn riêng. Các mentor của nhóm được thông báo.
 - Trang **Kiểm duyệt ngôn từ** của admin có: ô kiểm tra thử một câu, danh sách từ cấm bổ sung riêng của trường (khớp cả có dấu và không dấu), nhật ký nội dung bị chặn (ghi rõ nơi phát hiện) kèm nút khóa tài khoản. Danh sách từ mặc định nằm trong `src/moderation.js`.
+
+## Lịch rảnh & chốt giờ học chung
+
+- Mỗi người (mentee, mentor) **tô lịch rảnh trong tuần** trên bảng Thứ 2 → Chủ nhật, 7h → 22h, mỗi ô 1 giờ. Nhấn giữ rồi kéo, hoặc vuốt trên điện thoại, để tô nhiều ô cùng lúc. Lịch dùng chung cho mọi nhóm, sửa ở tab *Lịch rảnh* của nhóm hoặc trong *Hồ sơ*.
+- Tab **Lịch rảnh** của nhóm hiển thị **bảng màu (heatmap)**: ô càng đậm thì càng nhiều thành viên rảnh, **★** là có mentor rảnh. Bấm vào một ô để xem ai rảnh, ai bận. Bảng cũng liệt kê những người chưa điền lịch.
+- **Khung giờ đề xuất:** hệ thống tìm 3 khung 2–3 giờ liền không trùng nhau, có nhiều sinh viên rảnh suốt cả khung nhất, ưu tiên khung có mentor rảnh (`suggestSlots` trong `src/recommender.js`, có unit test). Mentor bấm **Lên lịch buổi học** thì form lịch học được điền sẵn ngày giờ của lần gần nhất sắp tới.
+- Chỉ thành viên nhóm xem được lịch rảnh của nhóm. Admin và người ngoài nhóm không xem được.
 
 ## Kết nối mentor và tin nhắn riêng
 
@@ -175,6 +182,7 @@ Mentee trong nhóm chỉ thảo luận, chia sẻ tài liệu, xem lịch, rời
 | 35 | Kết nối một chiều (mentor không chủ động hỗ trợ được) | Mentor mời mentee trong nhóm mình hướng dẫn. Chặn mời người lạ, giới hạn 10 lời mời đang chờ, không trùng lời mời hai chiều |
 | 36 | Tin nhắn riêng bị lạm dụng (người lạ nhắn, quấy rối, đọc trộm) | Chỉ nhắn khi đã kết nối hoặc cùng nhóm. Có chặn người dùng, báo cáo, lọc từ tục, giới hạn tần suất. Người ngoài cuộc và admin đều không đọc được |
 | 37 | Thông báo bị spam khi nhắn liên tục | Chỉ gửi 1 thông báo cho đến khi người nhận đọc tin |
+| 38 | Khó thống nhất lịch học chung | Bảng lịch rảnh theo tuần, heatmap của nhóm, gợi ý khung giờ tốt nhất, tạo buổi học từ khung đề xuất. Lịch rảnh chỉ thành viên nhóm xem được |
 | 30 | Spam đề nghị lập nhóm | Tối đa 3 nhóm chờ duyệt cùng lúc cho mỗi người, và không được trùng môn với nhóm mình đang có |
 
 ## Hướng mở rộng

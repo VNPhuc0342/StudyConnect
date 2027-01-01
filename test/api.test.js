@@ -629,3 +629,21 @@ test('Tin nhắn riêng: chặn từ tục, chặn người dùng, báo cáo tin
   assert.equal((await b.del(`/dm/${a.user.id}/block`)).status, 200);
   assert.equal((await a.post(`/dm/${b.user.id}`, { content: 'Alo' })).status, 201);
 });
+
+// ---------------- Lịch rảnh & gợi ý khung giờ ----------------
+test('Lịch rảnh: lưu của mình, kiểm tra ô hợp lệ; chỉ thành viên xem lịch của nhóm; có gợi ý khung giờ', async () => {
+  const a = await newMentee(); const b = await newMentee(); const outsider = await newMentee();
+  const id = await activeGroup(a);
+  await joinApproved(b, id);
+  assert.equal((await a.put('/me/availability', { slots: ['9-99'] })).status, 400);
+  assert.equal((await a.put('/me/availability', { slots: ['3-19', '3-20', '3-21', '5-8'] })).status, 200);
+  assert.equal((await b.put('/me/availability', { slots: ['3-19', '3-20', '6-10'] })).status, 200);
+  assert.deepEqual((await a.get('/me/availability')).data.slots, ['3-19', '3-20', '3-21', '5-8']);
+  assert.equal((await outsider.get(`/groups/${id}/availability`)).status, 403);
+  assert.equal((await (await admin()).get(`/groups/${id}/availability`)).status, 403);
+  const d = (await b.get(`/groups/${id}/availability`)).data;
+  assert.ok(d.members.some((m) => m.id === a.user.id && m.has_set));
+  const top = d.suggestions[0];
+  assert.deepEqual([top.day, top.start, top.end, top.students], [3, 19, 21, 2]); // T4 19–21h: cả 2 SV rảnh
+  assert.equal((await (await admin()).put('/me/availability', { slots: ['1-8'] })).status, 403);
+});

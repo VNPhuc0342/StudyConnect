@@ -166,6 +166,13 @@ CREATE TABLE IF NOT EXISTS direct_messages (
 );
 
 -- Chặn người dùng: người bị chặn không nhắn tin riêng được cho người chặn
+-- Lịch rảnh trong tuần của mỗi người (dùng chung cho mọi nhóm). slots: JSON mảng "thứ-giờ", VD ["2-19","2-20"]
+CREATE TABLE IF NOT EXISTS user_availability (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  slots TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS user_blocks (
   blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -343,6 +350,12 @@ function seed() {
     db.prepare("INSERT INTO mentor_requests (mentee_id,mentor_id,subject_id,message,initiated_by) VALUES (6,3,2,'Chị thấy em đang học Vi tích phân, cần hỗ trợ thì kết nối với chị nhé.','mentor')").run();
     db.prepare('INSERT INTO direct_messages (sender_id,recipient_id,content) VALUES (4,2,?)').run('Anh ơi bài con trỏ hai chiều câu 3 em chưa hiểu ạ.');
     db.prepare('INSERT INTO direct_messages (sender_id,recipient_id,content) VALUES (2,4,?)').run('Em vẽ sơ đồ bộ nhớ ra trước nhé, tối nay anh giải thích.');
+    // Lịch rảnh mẫu (thứ 2=1 … CN=7; giờ bắt đầu 7..21) để thấy ngay bảng màu của nhóm "Ôn tập con trỏ"
+    const av = db.prepare('INSERT INTO user_availability (user_id,slots) VALUES (?,?)');
+    const range = (d, from, to) => Array.from({ length: to - from }, (_, i) => `${d}-${from + i}`);
+    av.run(2, JSON.stringify([...range(2, 19, 22), ...range(4, 19, 22), ...range(6, 14, 17)]));          // mentor Khoa
+    av.run(4, JSON.stringify([...range(2, 18, 22), ...range(4, 19, 21), ...range(7, 8, 11)]));           // An
+    av.run(5, JSON.stringify([...range(2, 19, 21), ...range(3, 19, 21), ...range(4, 20, 22), ...range(7, 9, 11)])); // Bình
     // Một yêu cầu tham gia đang chờ mentor duyệt
     db.prepare('INSERT INTO join_requests (group_id,user_id,class_name,message) VALUES (?,?,?,?)').run(1, 6, `${Y % 100}CTT3`, 'Em muốn ôn thêm phần con trỏ hai chiều ạ.');
     db.prepare('INSERT INTO messages (group_id,user_id,content) VALUES (?,?,?)').run(1, 4, 'Chào mọi người, tối thứ 3 mình bắt đầu từ chương con trỏ nhé!');
