@@ -277,7 +277,7 @@ function resolveTarget(type, id, user) {
       const m = db.prepare('SELECT d.*, u.full_name FROM direct_messages d JOIN users u ON u.id=d.sender_id WHERE d.id=? AND d.is_deleted=0').get(id);
       // Chỉ người nhận tin nhắn mới báo cáo được (người ngoài không dò được tin nhắn riêng)
       if (!m || m.recipient_id !== user.id) throw L.notFound();
-      return { owner: m.sender_id, snapshot: `[Tin nhắn riêng của ${m.full_name}] ${m.content}` };
+      return { owner: m.sender_id, snapshot: `[Tin nhắn riêng của ${m.full_name}] ${m.content}${m.file_name ? ` [File: ${m.file_name}]` : ''}` };
     }
     case 'user': {
       const u = db.prepare('SELECT id,full_name,role FROM users WHERE id=?').get(id);

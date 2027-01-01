@@ -2,8 +2,6 @@
 const express = require('express');
 const path = require('node:path');
 const fs = require('node:fs');
-const crypto = require('node:crypto');
-const multer = require('multer');
 const { db, tx, DATA_DIR } = require('../db');
 const L = require('../lib');
 const M = require('../moderation');
@@ -15,24 +13,8 @@ const r = express.Router();
 r.use(L.requireAuth);
 
 const MAX_MENTORS_PER_GROUP = 3;
-const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-const ALLOWED_EXT = ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.txt', '.md', '.zip', '.png', '.jpg', '.jpeg', '.c', '.cpp', '.h', '.py', '.java'];
-const MAX_FILE = 10 * 1024 * 1024;
-
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: UPLOAD_DIR,
-    // Tên file lưu trên server là ngẫu nhiên => không ghi đè, không path traversal
-    filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + path.extname(file.originalname).toLowerCase()),
-  }),
-  limits: { fileSize: MAX_FILE, files: 1 },
-  fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!ALLOWED_EXT.includes(ext)) return cb(L.bad(`Định dạng ${ext || '(không rõ)'} không được phép.`));
-    cb(null, true);
-  },
-});
+const U = require('../uploads');
+const { UPLOAD_DIR } = U;
 
 const gid = (req) => L.int(req.params.id, 'Mã nhóm', { min: 1 });
 const CUR_YEAR = new Date().getFullYear();
@@ -205,7 +187,7 @@ r.put('/groups/:id', L.h((req, res) => {
 
 function deleteGroupFiles(id) {
   db.prepare('SELECT stored_name FROM documents WHERE group_id=?').all(id).forEach((d) => {
-    fs.rm(path.join(UPLOAD_DIR, d.stored_name), { force: true }, () => {});
+    U.removeFile(d.stored_name);
   });
 }
 r.delete('/groups/:id', L.h((req, res) => {
@@ -389,39 +371,33 @@ r.get('/groups/:id/documents', L.h((req, res) => {
     FROM documents d JOIN users u ON u.id=d.user_id WHERE d.group_id=? ORDER BY d.id DESC`).all(id));
 }));
 
-r.post('/groups/:id/documents', (req, res, next) => {
+r.post('/groups/:id/documents', L.h(async (req, res) => {
   // Kiểm tra quyền TRƯỚC khi nhận file để người ngoài không thể đẩy file lên server
-  try { L.requireMember(gid(req), req.user); } catch (e) { return next(e); }
-  upload.single('file')(req, res, (err) => {
-    if (err) {
-      if (err.code === 'LIMIT_FILE_SIZE') return next(L.bad('File vượt quá 10MB.'));
-      return next(err.status ? err : L.bad(err.message));
-    }
-    try {
-      if (!req.file) throw L.bad('Chưa chọn file.');
-      const id = gid(req);
-      const title = L.str(req.body?.title || req.file.originalname, 'Tiêu đề', { max: 150 });
-      const original = path.basename(req.file.originalname).slice(0, 200);
-      // Tên tài liệu / tên file cũng không được chứa ngôn từ không phù hợp
-      G.checkText(req.user, `${title} ${original.replace(/[._-]+/g, ' ')}`, { label: 'Tên tài liệu', source: 'Tài liệu nhóm' });
-      db.prepare('INSERT INTO documents (group_id,user_id,title,original_name,stored_name,size,mime) VALUES (?,?,?,?,?,?,?)')
-        .run(id, req.user.id, title, original, req.file.filename, req.file.size, req.file.mimetype || 'application/octet-stream');
-      const g = db.prepare('SELECT name FROM groups WHERE id=?').get(id);
-      L.notifyGroup(id, req.user.id, `${req.user.full_name} chia sẻ tài liệu "${title}" trong nhóm "${g.name}".`, `#/groups/${id}`);
-      res.status(201).json({ ok: true });
-    } catch (e) {
-      if (req.file) fs.rm(req.file.path, { force: true }, () => {});
-      next(e);
-    }
-  });
-});
+  const id = gid(req);
+  L.requireMember(id, req.user);
+  const file = await U.receiveFile(req, res);
+  try {
+    if (!file) throw L.bad('Chưa chọn file.');
+    const title = L.str(req.body?.title || file.originalname, 'Tiêu đề', { max: 150 });
+    const original = U.safeOriginalName(file.originalname);
+    // Tên tài liệu / tên file cũng không được chứa ngôn từ không phù hợp
+    G.checkText(req.user, `${title} ${original.replace(/[._-]+/g, ' ')}`, { label: 'Tên tài liệu', source: 'Tài liệu nhóm' });
+    db.prepare('INSERT INTO documents (group_id,user_id,title,original_name,stored_name,size,mime) VALUES (?,?,?,?,?,?,?)')
+      .run(id, req.user.id, title, original, file.filename, file.size, file.mimetype || 'application/octet-stream');
+    const g = db.prepare('SELECT name FROM groups WHERE id=?').get(id);
+    L.notifyGroup(id, req.user.id, `${req.user.full_name} chia sẻ tài liệu "${title}" trong nhóm "${g.name}".`, `#/groups/${id}`);
+    res.status(201).json({ ok: true });
+  } catch (e) {
+    if (file) U.removeFile(file.filename);
+    throw e;
+  }
+}));
 
 r.get('/documents/:did/download', L.h((req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id=?').get(L.int(req.params.did, 'Tài liệu', { min: 1 }));
   if (!d) throw L.notFound();
   L.requireMember(d.group_id, req.user); // chặn IDOR: đoán id tài liệu của nhóm khác
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.download(path.join(UPLOAD_DIR, d.stored_name), d.original_name); // luôn tải xuống (attachment), không render trong trình duyệt
+  U.sendFile(res, d.stored_name, d.original_name); // luôn tải xuống (attachment), không render trong trình duyệt
 }));
 
 r.delete('/documents/:did', L.h((req, res) => {
@@ -430,7 +406,7 @@ r.delete('/documents/:did', L.h((req, res) => {
   const { role } = L.requireMember(d.group_id, req.user);
   if (d.user_id !== req.user.id && !L.isMentorRole(role)) throw L.forbidden('Chỉ người tải lên hoặc mentor của nhóm được xóa tài liệu.');
   db.prepare('DELETE FROM documents WHERE id=?').run(d.id);
-  fs.rm(path.join(UPLOAD_DIR, d.stored_name), { force: true }, () => {});
+  U.removeFile(d.stored_name);
   res.json({ ok: true });
 }));
 

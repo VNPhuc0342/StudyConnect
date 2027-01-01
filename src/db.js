@@ -270,6 +270,14 @@ CREATE INDEX IF NOT EXISTS idx_dm_recipient ON direct_messages(recipient_id, is_
 CREATE INDEX IF NOT EXISTS idx_mentor_requests_pair ON mentor_requests(mentee_id, mentor_id, status);
 `);
 
+// Bổ sung cột mới cho CSDL đã có (không mất dữ liệu)
+function addColumn(table, column, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+}
+addColumn('direct_messages', 'file_name', "TEXT");     // tên file gốc (đính kèm)
+addColumn('direct_messages', 'file_stored', "TEXT");   // tên lưu ngẫu nhiên trên server
+addColumn('direct_messages', 'file_size', "INTEGER");
+
 db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 
 /** Chạy fn trong một transaction ghi độc quyền (BEGIN IMMEDIATE) — chống race condition khi giành chỗ cuối. */

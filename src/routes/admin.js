@@ -293,7 +293,12 @@ r.post('/reports/:id', L.h((req, res) => {
             break;
           }
           case 'guide': db.prepare('UPDATE guides SET is_hidden=1 WHERE id=?').run(rp.target_id); break;
-          case 'dm': db.prepare('UPDATE direct_messages SET is_deleted=1 WHERE id=?').run(rp.target_id); break;
+          case 'dm': {
+            const m = db.prepare('SELECT file_stored FROM direct_messages WHERE id=?').get(rp.target_id);
+            db.prepare('UPDATE direct_messages SET is_deleted=1 WHERE id=?').run(rp.target_id);
+            if (m?.file_stored) require('../uploads').removeFile(m.file_stored);
+            break;
+          }
           case 'group': db.prepare("UPDATE groups SET status='hidden' WHERE id=?").run(rp.target_id); break;
           case 'user': throw L.bad('Với báo cáo người dùng, hãy chọn "Khóa tài khoản".');
         }

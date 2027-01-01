@@ -647,3 +647,39 @@ test('Lịch rảnh: lưu của mình, kiểm tra ô hợp lệ; chỉ thành vi
   assert.deepEqual([top.day, top.start, top.end, top.students], [3, 19, 21, 2]); // T4 19–21h: cả 2 SV rảnh
   assert.equal((await (await admin()).put('/me/availability', { slots: ['1-8'] })).status, 403);
 });
+
+// ---------------- Gửi file trong tin nhắn riêng ----------------
+test('Tin nhắn riêng: gửi file, chỉ 2 người tải được, chặn định dạng/tên file tục, thu hồi thì file bị xóa', async () => {
+  const a = await newMentee(); const b = await newMentee(); const stranger = await newMentee();
+  const id = await activeGroup(a);
+  await joinApproved(b, id);
+  const send = (c, to, name, body = 'noi dung', caption) => {
+    const fd = new FormData(); fd.append('file', new Blob([body]), name); if (caption) fd.append('content', caption);
+    return c.req('POST', `/dm/${to}/files`, null, { form: fd });
+  };
+  assert.equal((await send(stranger, a.user.id, 'x.txt')).status, 403);              // không được nhắn => không gửi file được
+  assert.equal((await send(a, b.user.id, 'virus.exe')).status, 400);                 // định dạng cấm
+  assert.equal((await send(a, b.user.id, 'de-thi-vcl.pdf')).status, 400);            // tên file tục
+  const ok = await send(a, b.user.id, 'Đề cương CTDL.pdf', '%PDF-1.4', 'Tài liệu ôn nè');
+  assert.equal(ok.status, 201);
+  const conv = (await b.get(`/dm/${a.user.id}`)).data;
+  const msg = conv.messages.find((m) => m.id === ok.data.id);
+  assert.equal(msg.file_name, 'Đề cương CTDL.pdf'); assert.equal(msg.content, 'Tài liệu ôn nè');
+  const dl = await fetch(`${base}/dm/files/${msg.id}`, { headers: { Cookie: b.cookie } });
+  assert.equal(dl.status, 200); assert.match(dl.headers.get('content-disposition'), /attachment/);
+  assert.equal((await fetch(`${base}/dm/files/${msg.id}`, { headers: { Cookie: stranger.cookie } })).status, 404);
+  // ảnh xem trước inline với Content-Type cố định
+  const img = await send(a, b.user.id, 'so-do.png', 'PNG');
+  const pv = await fetch(`${base}/dm/files/${img.data.id}?inline=1`, { headers: { Cookie: b.cookie } });
+  assert.equal(pv.headers.get('content-type'), 'image/png'); assert.equal(pv.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await a.del(`/dm/messages/${msg.id}`)).status, 200);
+  assert.equal((await fetch(`${base}/dm/files/${msg.id}`, { headers: { Cookie: b.cookie } })).status, 404);
+});
+
+test('Tài liệu nhóm: giữ đúng tên file tiếng Việt', async () => {
+  const a = await newMentee();
+  const id = await activeGroup(a);
+  const fd = new FormData(); fd.append('file', new Blob(['x']), 'Bài tập con trỏ – tuần 3.docx');
+  assert.equal((await a.req('POST', `/groups/${id}/documents`, null, { form: fd })).status, 201);
+  assert.equal((await a.get(`/groups/${id}/documents`)).data[0].original_name, 'Bài tập con trỏ – tuần 3.docx');
+});

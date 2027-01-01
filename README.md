@@ -23,7 +23,7 @@ npm start
 | Lệnh | Tác dụng |
 |---|---|
 | `npm start` | Chạy server (đổi cổng bằng biến `PORT`, ví dụ `PORT=8080 npm start`) |
-| `npm test` | Chạy 58 kiểm thử tự động (unit test và kiểm thử tích hợp) |
+| `npm test` | Chạy 60 kiểm thử tự động (unit test và kiểm thử tích hợp) |
 | `npm run backup` | Sao lưu CSDL vào `data/backups/` (giữ 10 bản gần nhất) |
 
 Lần chạy đầu tiên, ứng dụng tạo file `data/studyconnect.db` kèm dữ liệu mẫu. Muốn làm lại từ đầu thì xóa thư mục `data/`. Thư mục `data/` và `node_modules/` không được đưa lên GitHub (xem `.gitignore`).
@@ -60,7 +60,8 @@ src/db.js               Lược đồ CSDL SQLite + dữ liệu mẫu + transact
 src/moderation.js       Bộ lọc ngôn từ tục tĩu (nhận diện biến thể né lọc)
 src/contentGuard.js     Áp bộ lọc cho MỌI dữ liệu gửi lên + đếm vi phạm khi nhắn tin
 src/connections.js      Quy tắc ai được nhắn tin riêng cho ai (kết nối, cùng nhóm, chặn)
-src/routes/messages.js  Tin nhắn riêng 1-1
+src/routes/messages.js  Tin nhắn riêng 1-1 (kèm gửi file)
+src/uploads.js          Tải file lên, dùng chung cho tài liệu nhóm và tin nhắn riêng
 src/recommender.js      Gợi ý nhóm & chủ đề ôn tập (thay được bằng AI, có phương án dự phòng khi lỗi)
 src/notifier.js         Thành phần gửi thông báo (tách riêng để dễ sửa và dùng lại)
 src/rules.js            Quy tắc nghiệp vụ thuần, ví dụ kiểm tra sức chứa 2–12 (có unit test)
@@ -128,6 +129,7 @@ test/api.test.js        Kiểm thử tích hợp qua API
 
 - **Kết nối hai chiều.** Mentee gửi yêu cầu cho mentor, **hoặc mentor chủ động mời** mentee đang ở trong nhóm mình hướng dẫn (trang *Mentee của tôi*). Mentor không mời được người lạ ngoài nhóm, để chống spam. Chỉ người nhận được chấp nhận hay từ chối, người gửi được hủy, và khi đã kết nối thì bên nào cũng có thể kết thúc kết nối.
 - **Tin nhắn riêng 1-1** (trang *Tin nhắn*, có số tin chưa đọc). Chỉ nhắn được với người **đã kết nối mentor–mentee** hoặc **đang cùng nhóm học**. Chỉ hai người trong cuộc đọc được, admin không có API đọc tin nhắn riêng. Có đánh dấu *Đã xem*, thu hồi tin của mình, **chặn người dùng**, và **báo cáo** tin nhắn (chỉ người nhận báo cáo được).
+- **Gửi file trong tin nhắn riêng** (nút 📎), cùng quy tắc với tài liệu nhóm: tối đa 10MB, chỉ các định dạng cho phép, tên file qua bộ lọc từ tục. Ảnh (png, jpg) hiện xem trước ngay trong khung chat, file khác hiện dạng thẻ có nút tải về. Chỉ người gửi và người nhận tải được file. Thu hồi tin nhắn thì file bị xóa khỏi server.
 - Danh sách thành viên nhóm có nút **Nhắn tin** cạnh từng người.
 
 ## Chức năng theo vai trò
@@ -183,6 +185,8 @@ Mentee trong nhóm chỉ thảo luận, chia sẻ tài liệu, xem lịch, rời
 | 36 | Tin nhắn riêng bị lạm dụng (người lạ nhắn, quấy rối, đọc trộm) | Chỉ nhắn khi đã kết nối hoặc cùng nhóm. Có chặn người dùng, báo cáo, lọc từ tục, giới hạn tần suất. Người ngoài cuộc và admin đều không đọc được |
 | 37 | Thông báo bị spam khi nhắn liên tục | Chỉ gửi 1 thông báo cho đến khi người nhận đọc tin |
 | 38 | Khó thống nhất lịch học chung | Bảng lịch rảnh theo tuần, heatmap của nhóm, gợi ý khung giờ tốt nhất, tạo buổi học từ khung đề xuất. Lịch rảnh chỉ thành viên nhóm xem được |
+| 39 | File gửi trong tin nhắn riêng bị người ngoài tải (đoán id) hoặc bị dùng để đẩy file độc | Kiểm tra quyền nhắn tin trước khi nhận file. Chỉ người gửi hoặc người nhận tải được. Chặn định dạng, giới hạn 10MB. Ảnh xem trước có Content-Type cố định và `nosniff` |
+| 40 | Tên file tiếng Việt bị lỗi font khi tải lên | Giải mã lại tên file theo UTF-8 (áp dụng cả cho tài liệu nhóm) |
 | 30 | Spam đề nghị lập nhóm | Tối đa 3 nhóm chờ duyệt cùng lúc cho mỗi người, và không được trùng môn với nhóm mình đang có |
 
 ## Hướng mở rộng

@@ -591,14 +591,25 @@ async function pageMessages(withId) {
         <div><b>${esc(conv.user.full_name)}</b> ${roleBadge(conv.user.role)} <span class="small muted">khóa ${conv.user.cohort}</span></div>
         <button class="btn sm ${conv.blocked ? '' : 'danger'}" data-act="dm-block" data-id="${withId}" data-blocked="${conv.blocked ? 1 : 0}">${conv.blocked ? 'Bỏ chặn' : 'Chặn'}</button></div>
       <div class="chat" id="dm-box" style="height:380px"></div>
-      ${conv.can_send ? `<p class="small muted" style="margin:.5rem 0 0">Tin nhắn riêng chỉ hai bạn đọc được. Ngôn từ không phù hợp sẽ bị chặn.</p>
-        <form class="chat-form" data-form="dm" data-id="${withId}"><textarea name="content" placeholder="Nhập tin nhắn… (Enter để gửi)" maxlength="2000" required></textarea><button class="btn primary">Gửi</button></form>`
+      ${conv.can_send ? `<p class="small muted" style="margin:.5rem 0 0">Tin nhắn và file chỉ hai bạn xem được. File tối đa 10MB (pdf, Word, PowerPoint, Excel, ảnh, zip, mã nguồn…). Ngôn từ không phù hợp sẽ bị chặn.</p>
+        <div id="dm-file-chip" class="dm-chip" hidden></div>
+        <form class="chat-form" data-form="dm" data-id="${withId}">
+          <label class="btn dm-attach" title="Gửi file (tối đa 10MB)">📎<input type="file" name="file" hidden data-dm-file
+            accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.zip,.png,.jpg,.jpeg,.c,.cpp,.h,.py,.java"></label>
+          <textarea name="content" placeholder="Nhập tin nhắn… (Enter để gửi)" maxlength="2000"></textarea><button class="btn primary">Gửi</button></form>`
         : `<div class="notice" style="margin-top:.6rem">${esc(conv.reason)}</div>`}`;
     after = () => { renderDm(conv, true); pollTimer = setInterval(() => loadDm(withId), 4000); };
   }
   return { html: `<div class="page-head"><h1>Tin nhắn riêng</h1></div><div class="dm-wrap"><div class="card dm-list">${list}</div><div class="card dm-main">${right}</div></div>`, after };
 }
 let lastDmSig = '';
+const FILE_ICON = { pdf: '📕', doc: '📘', docx: '📘', ppt: '📙', pptx: '📙', xls: '📗', xlsx: '📗', zip: '🗜️', txt: '📄', md: '📄' };
+function dmFile(m) {
+  const url = `/api/dm/files/${m.id}`;
+  if (m.is_image) return `<a href="${url}" title="Tải ảnh"><img class="dm-img" src="${url}?inline=1" alt="${esc(m.file_name)}" loading="lazy"></a>`;
+  const ext = m.file_name.split('.').pop().toLowerCase();
+  return `<a class="dm-file" href="${url}"><span class="dm-file-ic">${FILE_ICON[ext] || '💾'}</span><span><b>${esc(m.file_name)}</b><br><span class="small muted">${size(m.file_size)} · Tải về</span></span></a>`;
+}
 function renderDm(conv, force) {
   const box = $('#dm-box');
   if (!box) return;
@@ -612,7 +623,7 @@ function renderDm(conv, force) {
       ${mine && m.is_read ? '<span>· Đã xem</span>' : ''}
       ${!m.is_deleted && mine ? `<button class="btn ghost" data-act="dm-delete" data-id="${m.id}" title="Thu hồi">✕</button>` : ''}
       ${!m.is_deleted && !mine ? `<button class="btn ghost" data-act="report" data-type="dm" data-id="${m.id}" title="Báo cáo">⚑</button>` : ''}</div>
-      <div class="bubble">${m.is_deleted ? 'Tin nhắn đã bị thu hồi' : esc(m.content)}</div></div>`;
+      <div class="bubble">${m.is_deleted ? 'Tin nhắn đã bị thu hồi' : `${m.file_name ? dmFile(m) : ''}${m.content ? `<div>${esc(m.content)}</div>` : ''}`}</div></div>`;
   }).join('') : empty('Chưa có tin nhắn. Hãy gửi lời chào!');
   if (force || atBottom) box.scrollTop = box.scrollHeight;
 }
@@ -831,7 +842,18 @@ const FORMS = {
     await api('POST', `/groups/${form.dataset.id}/sessions`, { ...d, start_at: new Date(d.start_at).toISOString(), end_at: new Date(d.end_at).toISOString() });
     toast('Đã tạo lịch học.', 'ok'); render();
   },
-  async dm(d, form) { await api('POST', `/dm/${form.dataset.id}`, d); form.reset(); loadDm(form.dataset.id, true); },
+  async dm(d, form) {
+    const file = form.querySelector('[data-dm-file]').files[0];
+    if (file) {
+      if (file.size > 10 * 1024 * 1024) throw new Error('File vượt quá 10MB.');
+      const fd = new FormData(); fd.append('file', file); if (d.content) fd.append('content', d.content);
+      await api('POST', `/dm/${form.dataset.id}/files`, fd, true);
+    } else {
+      if (!d.content || !d.content.trim()) throw new Error('Nhập tin nhắn hoặc chọn file để gửi.');
+      await api('POST', `/dm/${form.dataset.id}`, { content: d.content });
+    }
+    form.reset(); showDmChip(null); loadDm(form.dataset.id, true);
+  },
   async 'topic-add'(d, form) { await api('POST', `/subjects/${form.dataset.sid}/topics`, d); toast('Đã thêm chủ đề.', 'ok'); render(); },
   async 'mod-check'(d) {
     const r = await api('POST', '/admin/moderation/check', d);
@@ -940,6 +962,7 @@ const ACT = {
     if (el.dataset.blocked === '1') { await api('DELETE', `/dm/${el.dataset.id}/block`); toast('Đã bỏ chặn.', 'ok'); return render(); }
     confirmDo('Chặn người này? Họ sẽ không nhắn tin riêng cho bạn được nữa.', async () => { await api('POST', `/dm/${el.dataset.id}/block`); toast('Đã chặn.', 'ok'); render(); });
   },
+  'dm-file-clear'() { const inp = $('[data-dm-file]'); if (inp) inp.value = ''; showDmChip(null); },
   'dm-delete'(el) { confirmDo('Thu hồi tin nhắn này?', async () => { await api('DELETE', `/dm/messages/${el.dataset.id}`); loadDm(window.__dmWith, true); }); },
   'new-guide'() { guideForm(); },
   'edit-guide'() { guideForm(window.__guide); },
@@ -1060,6 +1083,16 @@ document.addEventListener('input', (e) => {
   const f = e.target.form;
   f.subject_name.value = sub.name; f.credits.value = sub.credits;
 });
+
+// Chọn file trong tin nhắn riêng: hiện khung xem trước tên + dung lượng, có nút bỏ chọn
+function showDmChip(file) {
+  const chip = $('#dm-file-chip');
+  if (!chip) return;
+  chip.hidden = !file;
+  chip.innerHTML = file ? `📎 <b>${esc(file.name)}</b> <span class="muted">${size(file.size)}</span>
+    ${file.size > 10 * 1024 * 1024 ? '<span style="color:var(--danger)"> · quá 10MB</span>' : ''} <button class="btn ghost sm" data-act="dm-file-clear" title="Bỏ chọn">✕</button>` : '';
+}
+document.addEventListener('change', (e) => { if (e.target.matches('[data-dm-file]')) showDmChip(e.target.files[0]); });
 
 // ============ Khởi động ============
 async function loadSubjects() { SUBJECTS = ME ? await api('GET', '/subjects').catch(() => []) : []; }

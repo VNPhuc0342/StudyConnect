@@ -175,3 +175,13 @@ select[data-act-change] { min-width: 115px; }
 .av-star { position: absolute; top: -3px; right: 1px; font-size: .62rem; color: var(--mentor); }
 .av-swatch { width: 16px; height: 12px; border-radius: 3px; border: 1px solid #dde3ee; display: inline-block; }
 @media (max-width: 860px) { .av-grid { grid-template-columns: 30px repeat(7, 1fr); gap: 2px; } .av-cell { height: 24px; } }
+
+/* ---------- File trong tin nhắn riêng ---------- */
+.dm-attach { padding: .45rem .7rem; font-size: 1.05rem; align-self: stretch; display: inline-flex; align-items: center; }
+.dm-chip { margin-top: .5rem; padding: .4rem .7rem; background: var(--primary-soft); border-radius: 8px; font-size: .88rem; display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+.dm-img { display: block; max-width: 260px; max-height: 220px; border-radius: 8px; margin-bottom: .3rem; border: 1px solid var(--line); }
+.dm-file { display: flex; gap: .55rem; align-items: center; padding: .45rem .6rem; background: rgba(255,255,255,.7); border: 1px solid var(--line); border-radius: 8px; margin-bottom: .3rem; color: var(--ink); max-width: 300px; }
+.dm-file:hover { text-decoration: none; border-color: var(--primary); }
+.dm-file b { word-break: break-all; }
+.dm-file-ic { font-size: 1.5rem; }
+.dm-chip[hidden] { display: none; }
